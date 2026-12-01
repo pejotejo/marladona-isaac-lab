@@ -10,7 +10,7 @@ uv run python -m subpolicies view "$EVAL"
 uv run python -m soccer_eval report "$EVAL" "$OTHER_EVAL"
 ```
 
-Training prints the run directory (`RUN`). Evaluation defaults to the highest numbered checkpoint. Select another with `--checkpoint model_0001000.pt`. Each scenario gets the requested number of seeded episodes. Read `eval/<checkpoint>_seed<seed>_n<episodes>/summary.md`. Training and evaluation always run headless. `view` builds `replay.rrd` and serves Rerun's web viewer on ports 9877 (page) and 9876 (data); it prints a URL with this machine's Tailscale name (from `tailscale status`), falling back to the hostname; `SOCCER_EVAL_HOST` overrides it. Busy ports fall back to free ones. Use `--force` to replace an existing evaluation with the same settings. Both `view` and `report` accept multiple evaluation directories.
+Training prints the run directory (`RUN`). Evaluation defaults to the highest numbered checkpoint. Select another with `--checkpoint model_0001000.pt`. Each scenario gets the requested number of seeded episodes. Read `eval/<checkpoint>_seed<seed>_n<episodes>/summary.md`. Training and evaluation always run headless. Use `--force` to replace an existing evaluation with the same settings. Both `view` and `report` accept multiple evaluation directories.
 
 - **Scenario** — define a `Scenario` like those in `subpolicies/midfield/scenarios.py`. The learner occupies `own[0]`. Missing slots park off-field. Give other robots a `Bot`, `Scripted`, or `Checkpoint` controller. `Point` and `Box` use normalized field coordinates. `NearBall` and `NearRobot` use metre radii. Use `angle=(lo, hi)` for a sector in ego-frame radians. Boxes and relative regions accept `min_gap` in metres from the ball and earlier robots. A robot anchor must occur earlier in own-then-opponent roster order.
 - **Metric** — add `Metric(name, fn, reduce)` to the policy. Built-in metrics and weighted episode reward sums are automatic. A missing first touch is null and excluded from its summary mean. End-reason means are fractions and the Markdown table gives counts.
@@ -54,6 +54,12 @@ The weighted term appears automatically in `summary.md` as `reward/close_to_ball
 
 ## Reading the replay
 
+Open the short URL printed by `view`, usually `http://<host>:9877/`. It uses the machine’s Tailscale name when available, or its hostname. Set `SOCCER_EVAL_HOST` to change the printed name. You can also open the short URL with any hostname or IP address that reaches the server. It redirects to Rerun’s web port and connects to the data port (normally 9876) using the address you entered. Busy ports fall back to free ones. Ctrl+C stops the servers. The generated `replay.rrd` stays in the evaluation or run directory.
+
 **Step** is the weighted value a term gave at the selected control step (0.08 s).
 **Cumulative** is the running sum since episode start, showing how much that term has contributed so far.
-Pick an episode from the recordings list in the left panel. To open it, click the leftmost of the three panel buttons at the top right. Scrub the timeline to follow the pitch and reward table, or switch between the Cumulative reward and Step reward charts.
+Each number has a gauge beside it. The step needle swings around the centre line on a log scale shared by all rows, so small and large steps both stay visible. The cumulative bar grows from the centre on a linear scale shared by all rows, TOTAL included. Green is positive, red is negative, grey is zero; left is negative. Terms stay ordered by absolute episode total.
+
+On the pitch, L marks the learner (white ring), T0… its teammates and O0… the opponents. White arrows show heading.
+
+Pick an episode from the recordings list in the left panel. To open it, click the leftmost of the three panel buttons at the top right. Scrub the timeline to follow the pitch and reward bars, or switch between the Cumulative reward and Step reward charts.
