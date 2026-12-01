@@ -134,9 +134,21 @@ def build(eval_dirs: list[Path], out: Path) -> Path:
     return out
 
 
-def show(eval_dirs: list[Path]):
+def expand(dirs: list[Path]) -> list[Path]:
+    """Accept eval dirs or run dirs; a run dir stands for all of its evaluations."""
+    result = []
+    for d in dirs:
+        result += sorted(p for p in (d / "eval").iterdir() if p.is_dir()) if (d / "eval").is_dir() else [d]
+    if not any(any(d.glob("episodes/*/*.json")) for d in result):
+        raise ValueError(f"No evaluations found in {', '.join(map(str, dirs))}. Run `subpolicies eval` first.")
+    return result
+
+
+def show(dirs: list[Path]):
     """Serve the replay in rerun's web viewer (headless; reachable from other machines, e.g. via Tailscale)."""
-    replay = build(eval_dirs, eval_dirs[0] / "replay.rrd")
+    eval_dirs = expand(dirs)
+    out = dirs[0] / "replay.rrd" if len(eval_dirs) > 1 else eval_dirs[0] / "replay.rrd"
+    replay = build(eval_dirs, out)
     host = os.environ.get("SOCCER_EVAL_HOST", socket.gethostname())
     data = quote(f"rerun+http://{host}:9876/proxy", safe="")
     print(f"Replay: {replay}\nOpen http://{host}:9090/?url={data}  (Ctrl+C stops the server)", flush=True)

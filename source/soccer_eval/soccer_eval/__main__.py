@@ -15,9 +15,10 @@ def main(argv=None):
 
         show(args.eval_dirs)
     else:
-        print(
-            markdown({str(d): json.loads((d / "summary.json").read_text()) for d in args.eval_dirs}), end=""
-        )
+        from .viewer import expand
+
+        dirs = expand(args.eval_dirs)
+        print(markdown({str(d): json.loads((d / "summary.json").read_text()) for d in dirs}), end="")
 
 
 if __name__ == "__main__":
