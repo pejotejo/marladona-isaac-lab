@@ -5,7 +5,7 @@ from statistics import fmean, pstdev
 
 import torch
 
-from .scenario import IDLE, Bot, Checkpoint, Scripted
+from .scenario import IDLE, Bot, Checkpoint, OneOf, Scripted, SelfPlay
 from .signals import EVENTS
 
 SCHEMA = "soccer_eval.episode/1"
@@ -18,6 +18,10 @@ def control_name(control):
         return "scripted:" + control.fn.__name__
     if isinstance(control, Checkpoint):
         return "checkpoint:" + str(control.path)
+    if isinstance(control, SelfPlay):
+        return "selfplay"
+    if isinstance(control, OneOf):
+        return "one_of(" + ", ".join(map(control_name, control.controls)) + ")"
     return control
 
 
@@ -29,7 +33,8 @@ def rounded(value):
 
 def cpu_snapshot(world):
     """Copy the batch and its pre-transition state before indexing individual matches."""
-    tensors = {f.name: getattr(world, f.name).cpu() for f in fields(world) if f.name not in ("dt", "prev")}
+    tensors = {f.name: value.cpu() for f in fields(world)
+               if isinstance(value := getattr(world, f.name), torch.Tensor)}
     return replace(world, **tensors, prev=cpu_snapshot(world.prev) if world.prev else None)
 
 

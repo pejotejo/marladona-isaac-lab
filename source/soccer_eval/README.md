@@ -12,14 +12,16 @@ uv run python -m soccer_eval report "$EVAL" "$OTHER_EVAL"
 
 Training prints the run directory (`RUN`). Evaluation defaults to the highest numbered checkpoint. Select another with `--checkpoint model_0001000.pt`. Each scenario gets the requested number of seeded episodes. Read `eval/<checkpoint>_seed<seed>_n<episodes>/summary.md`. Training and evaluation always run headless. Use `--force` to replace an existing evaluation with the same settings. Both `view` and `report` accept multiple evaluation directories.
 
-- **Scenario** — define a `Scenario` like those in `subpolicies/midfield/scenarios.py`. The learner occupies `own[0]`. Missing slots park off-field. Give other robots a `Bot`, `Scripted`, or `Checkpoint` controller. `Point` and `Box` use normalized field coordinates. `NearBall` and `NearRobot` use metre radii. Use `angle=(lo, hi)` for a sector in ego-frame radians. Boxes and relative regions accept `min_gap` in metres from the ball and earlier robots. A robot anchor must occur earlier in own-then-opponent roster order.
+- **Scenario** — define a `Scenario` like those in `subpolicies/midfield/scenarios.py`. The learner occupies `own[0]`. Missing slots park off-field. Give other robots a `Bot`, `Scripted`, `Checkpoint`, `OneOf(*controls, weights=...)` or `SelfPlay(pool=5, fallback=...)` controller. OneOf draws independently per robot and match at reset. SelfPlay draws from recent checkpoints and supplied partners in training, and uses the evaluated checkpoint in evaluation. `Point` and `Box` use normalized field coordinates. `NearBall` and `NearRobot` use metre radii. Use `angle=(lo, hi)` for a sector in ego-frame radians. Boxes and relative regions accept `min_gap` in metres from the ball and earlier robots. A robot anchor must occur earlier in own-then-opponent roster order.
 - **Metric** — add `Metric(name, fn, reduce)` to the policy. Built-in metrics and weighted episode reward sums are automatic. A missing first touch is null and excluded from its summary mean. End-reason means are fractions and the Markdown table gives counts.
-- **Policy** — add `subpolicies/<name>/__init__.py` exporting a `POLICY` instance. Supply FastSAC overrides, rewards, optional metrics, a weighted training curriculum, and separately named held-out scenarios. Stage boundaries take effect on subsequent match resets. Training starts at iteration zero. Curriculum resume is unsupported.
+- **Policy** — add `subpolicies/<name>/__init__.py` exporting a `POLICY` instance. Supply FastSAC overrides, rewards, optional metrics, a weighted training curriculum, and separately named held-out scenarios. Stage boundaries take effect on subsequent match resets. A stage can end at `until_iteration` or when `until(metric_means)` succeeds at a log interval after `min_iterations` in the stage. Gate means include every episode completed in the interval. Stage indices only advance. Training starts at iteration zero. Set `PolicySpec.team_size` to choose the fixed observation roster (default 3, midfield 5).
 
 
 Available policies are `midfield` (advance and score), `ball_duel` (contest possession), `defense` (intercept and clear), and `positioning` (get open and receive). Each has separate training and evaluation regions.
 
 For a scripted robot, use e.g. `Scripted(chase, speed=(0.12, 0.30))`. The match samples tuple parameters uniformly at reset and keeps them for the episode. Scalar arguments pass through unchanged. Behaviours use `world.t` for timing.
+
+Use `--device cuda:0` or another available device for training and evaluation. Training accepts `--num_envs N` and `--partners PATH ...`. Each partner path names a compatible .pt file or a run directory containing checkpoints/*.pt. See the [midfield guide](../../subpolicies/midfield/README.md) for the two-round commands.
 
 Training saves the policy package in `policy_src/` and the effective algorithm settings, seed, environment count, Git SHA, and dirty flag in `spec.json`. Training log means are grouped by scenario and cover episodes completed in the interval.
 
@@ -36,11 +38,14 @@ At each control step, `snapshot()` in `soccer_eval/isaaclab/env.py` reads the si
 | `own_active`, `opp_active` | [N, T] | Boolean masks. False marks a parked slot |
 | `owner_team`, `owner_robot` | [N] each | Current unambiguous owner. Team 0 is own, 1 is opponent. Robot is the slot within that team. Both are −1 for a loose or contested ball |
 | `last_owner_team`, `last_owner_robot` | [N] each | Most recent unambiguous owner, retained while the ball is loose or contested. Both are −1 until first possession |
+| `kicked`, `kick_target` | [N], [N, 2] | Executed learner kick this step and its latched target in ego metres |
+| `kick_origin`, `kick_opponents` | [N, 2], [N, T, 2] | Ball and opponent positions at the impulse. Read only for kicking matches |
+| `timeout` | [N] | This transition reaches the scenario duration |
 | `goal`, `ball_in_field` | [N] each | Goal this step (+1 scored, −1 conceded, 0 neither) and whether the ball is inside the field (bool) |
 | `field_length`, `field_width`, `goal_width` | [N] each | Full field and goal dimensions (m) |
 | `prev` | World or None | Pre-transition snapshot for deltas and events. Its own `prev` is None |
 
-Helpers in `soccer_eval/signals.py` calculate learner–ball distance, ball progress and possession changes. For example, add this to `subpolicies/<policy>/rewards.py` alongside the existing `signals` and `Reward` imports, after the `REWARDS` list:
+Helpers in `soccer_eval/signals.py` calculate learner–ball distance, goal-distance potential, consecutive-position ball speed, finite-segment arrival chance and possession changes. Isaac supplies kick metadata and timeout on reward/metric transitions. Adapters without kick geometry may omit the optional fields. For example, add this to `subpolicies/<policy>/rewards.py` alongside the existing `signals` and `Reward` imports, after the `REWARDS` list:
 
 ```python
 def close_to_ball(world):

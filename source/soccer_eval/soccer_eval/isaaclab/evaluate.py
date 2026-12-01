@@ -7,7 +7,6 @@ from ..scenario import Stage
 from ..signals import EVENTS
 from ..tracker import EpisodeTracker
 from ..viewer import build
-from .control import load_actor
 from .env import ScenarioEnv, snapshot
 
 
@@ -29,9 +28,9 @@ def evaluate(policy, args):
         rmtree(out)
     out.mkdir(parents=True, exist_ok=False)
     stages = [Stage({s: 1.0}) for s in policy.eval]
-    env = ScenarioEnv(policy, stages, args.episodes, args.seed, args.device)
+    env = ScenarioEnv(policy, stages, args.episodes, args.seed, args.device, evaluated=path)
     try:
-        actor = load_actor(path, env)
+        actor = env.other_actions.actor(path)
         weights = {r.name: r.weight for r in policy.rewards}
         results = []
         started = perf_counter()
@@ -51,7 +50,7 @@ def evaluate(policy, args):
                 world = cpu_snapshot(matches.terminal)
                 terms = {name: values.cpu() for name, values in matches.terms.items()}
                 events = {name: fn(world) for name, fn in EVENTS.items()}
-                tracker.update(world, terms)
+                tracker.update(matches.terminal, matches.terms)
                 for replay in active.values():
                     replay.append(world, terms, events)
                 finished = [k for k, ended in enumerate(done.tolist()) if ended and k in active]

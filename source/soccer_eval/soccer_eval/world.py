@@ -42,12 +42,20 @@ class World:
     field_width: Tensor
     goal_width: Tensor
     prev: "World | None" = None
+    kicked: Tensor | None = None
+    kick_target: Tensor | None = None
+    kick_origin: Tensor | None = None
+    kick_opponents: Tensor | None = None
+    timeout: Tensor | None = None
 
     def mirrored(self):
         return replace(
             self,
             ball_pos=-self.ball_pos,
             ball_vel=-self.ball_vel,
+            kick_target=-self.kick_target if self.kick_target is not None else None,
+            kick_origin=-self.kick_origin if self.kick_origin is not None else None,
+            kick_opponents=-self.kick_opponents if self.kick_opponents is not None else None,
             own_pose=rotate_pose(self.opp_pose),
             opp_pose=rotate_pose(self.own_pose),
             own_vel=-self.opp_vel,
@@ -61,5 +69,6 @@ class World:
         )
 
     def select(self, ids):
-        values = {f.name: getattr(self, f.name)[ids] for f in fields(self) if f.name not in ("dt", "prev")}
+        values = {f.name: value[ids] for f in fields(self)
+                  if isinstance(value := getattr(self, f.name), Tensor)}
         return World(self.dt, **values, prev=self.prev.select(ids) if self.prev else None)

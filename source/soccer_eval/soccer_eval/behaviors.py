@@ -38,6 +38,20 @@ def chase(world, index, speed):
     return go_to(world, index, world.ball_pos, speed)
 
 
+def wander(world, index, seed, period=3.0, speed=0.25, notice_radius=0.45):
+    # Integer hash of (episode seed, waypoint, axis). No per-step RNG.
+    step = (world.t / period).floor().long()
+    key = step + torch.as_tensor(seed, device=step.device).long()
+    coords = []
+    for axis in (0, 1):
+        h = (key * 2 + axis) * 2654435761
+        h = ((h ^ (h >> 16)) * 2246822519) & 0xffffffff
+        coords.append(((h ^ (h >> 13)) / 2**32) - 0.5)
+    waypoint = torch.stack((coords[0] * world.field_length, coords[1] * world.field_width), 1)
+    near = (world.own_pose[:, index, :2] - world.ball_pos).norm(dim=1) < notice_radius
+    return go_to(world, index, torch.where(near[:, None], world.ball_pos, waypoint), speed)
+
+
 def kick_pulse(world):
     # The simulator latches an attempt. Release between requests so it can re-arm.
     return (world.t / world.dt).round().long() % 8 == 0

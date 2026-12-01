@@ -388,5 +388,11 @@ def save_params(
     if metadata is None:
         raise ValueError("Checkpoint metadata is required when saving FastSAC parameters.")
     save_dict.update(metadata)
-    save_fn(save_dict, save_path)
+    # A partner run may discover this checkpoint while it is being written.
+    if save_fn is torch.save:
+        temporary = f"{save_path}.tmp"
+        torch.save(save_dict, temporary)
+        os.replace(temporary, save_path)
+    else:
+        save_fn(save_dict, save_path)
     print(f"Saved parameters and configuration to {save_path}")

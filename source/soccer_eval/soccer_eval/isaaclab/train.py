@@ -17,18 +17,27 @@ from ..tracker import EpisodeTracker
 from .env import ScenarioEnv
 
 
+def episode_means(rows):
+    if not rows:
+        return {}
+    means = {}
+    for key in rows[0]:
+        values = [row[key] for row in rows if row[key] is not None]
+        means[key] = fmean(values) if values else None
+    return means
+
+
 class TrainingEnv(ScenarioEnv):
-    def __init__(self, policy, count, seed, device, run, cfg):
-        super().__init__(policy, policy.train.stages, count, seed, device)
+    def __init__(self, policy, count, seed, device, run, cfg, partners):
+        super().__init__(policy, policy.train.stages, count, seed, device, run / "checkpoints", partners)
+        self.entered = 0
         self.tracker = EpisodeTracker((*DEFAULT_METRICS, *policy.metrics))
         self.episodes = defaultdict(list)
         self.log_path = run / "train_log.jsonl"
         self.cfg = cfg
 
     def step(self, actions):
-        iteration = self.unwrapped.common_step_counter
         m = self.matches
-        m.stage = m.policy.train.index(iteration)
         scenario_ids = m.ids.clone()
         result = super().step(actions)
         self.tracker.update(m.terminal, m.terms)
@@ -36,23 +45,27 @@ class TrainingEnv(ScenarioEnv):
         if len(ids):
             for sid, row in zip(scenario_ids[ids].tolist(), self.tracker.finish(ids)):
                 self.episodes[m.scenarios[sid].name].append(row)
-        if iteration % self.cfg.logging_interval == 0 or iteration == self.cfg.num_learning_iterations:
-            count = sum(map(len, self.episodes.values()))
-            means = {}
-            for name, rows in self.episodes.items():
-                means[name] = {}
-                for key in rows[0]:
-                    values = [row[key] for row in rows if row[key] is not None]
-                    means[name][key] = fmean(values) if values else None
+        iteration = self.unwrapped.common_step_counter
+        stage = m.stages[m.stage]
+        log = iteration % self.cfg.logging_interval == 0 or iteration == self.cfg.num_learning_iterations
+        rows = [r for group in self.episodes.values() for r in group] if log else []
+        means_all = episode_means(rows) if stage.until else {}
+        previous = m.stage
+        if m.stage + 1 < len(m.stages) and stage.finished(iteration, self.entered, means_all):
+            m.stage += 1
+            self.entered = iteration
+        if log or previous != m.stage:
             entry = {
                 "iteration": iteration,
                 "stage": m.stage,
-                "completed_episodes": count,
-                "means": means,
+                "previous_stage": previous,
+                "completed_episodes": len(rows),
+                "means": {k: episode_means(v) for k, v in self.episodes.items()} if log else {},
             }
             with self.log_path.open("a") as out:
                 out.write(json.dumps(entry, allow_nan=False) + "\n")
-            self.episodes.clear()
+            if log:
+                self.episodes.clear()
         return result
 
 
@@ -73,11 +86,14 @@ def train(policy, args):
         "algorithm": asdict(cfg),
         "seed": args.seed,
         "num_envs": count,
+        "team_size": policy.team_size,
+        "partners": [str(path.resolve()) for path in args.partners],
+        "device": args.device,
         "git_sha": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=package, text=True).strip(),
         "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=package)),
     }
     (run / "spec.json").write_text(json.dumps(spec, indent=2) + "\n")
-    env = TrainingEnv(policy, count, args.seed, args.device, run, cfg)
+    env = TrainingEnv(policy, count, args.seed, args.device, run, cfg, args.partners)
     try:
         agent = FastSACAgent(env, cfg, env.device, str(run / "checkpoints"))
         agent.setup()

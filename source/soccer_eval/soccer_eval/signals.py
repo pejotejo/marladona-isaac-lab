@@ -39,6 +39,31 @@ def ball_progress(w):
     return w.ball_pos[:, 0] - w.prev.ball_pos[:, 0] if w.prev else torch.zeros_like(w.t)
 
 
+def goal_progress(ball, field_length):
+    goal = torch.stack((field_length / 2, torch.zeros_like(field_length)), dim=-1)
+    return -(goal - ball).norm(dim=-1)
+
+
+def estimated_ball_speed(w):
+    if w.prev is None:
+        return torch.zeros_like(w.t)
+    return (w.ball_pos - w.prev.ball_pos).norm(dim=-1) / w.dt
+
+
+def arrival_chance(ball, target, opp_pos, opp_active, ball_speed, cfg):
+    """Probability that every active opponent misses the finite pass segment."""
+    segment = target - ball
+    length = segment.norm(dim=1, keepdim=True)
+    direction = segment / torch.where(length > 0, length, 1)
+    offset = opp_pos - ball[:, None]
+    along = (offset * direction[:, None]).sum(-1).clamp_min(0).minimum(length)
+    distance_sq = (offset - along[..., None] * direction[:, None]).square().sum(-1)
+    travel_time = along / ball_speed.clamp_min(cfg.min_ball_speed)[:, None]
+    sigma = cfg.sigma0 + cfg.width_k * cfg.opp_max_speed * travel_time
+    miss = -torch.expm1(-distance_sq / (2 * sigma.square()))
+    return torch.where(opp_active, miss, 1).prod(dim=1)
+
+
 def goals_for(w):
     return w.goal > 0
 

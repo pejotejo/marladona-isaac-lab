@@ -17,6 +17,7 @@ def main():
     train.add_argument("--num_envs", type=positive)
     train.add_argument("--iterations", type=positive)
     train.add_argument("--tag", default="")
+    train.add_argument("--partners", nargs="+", type=Path, default=[])
     evaluate = commands.add_parser("eval")
     evaluate.add_argument("--run", required=True, type=Path)
     evaluate.add_argument("--checkpoint")

@@ -109,7 +109,7 @@ def test_stage_boundary_and_heldout_names():
     s = Scenario("central", Point(0, 0), [Robot(Point(-0.1, 0))], [])
     other = replace(s, name="wide")
     curriculum = Curriculum([Stage({s: 0.7, other: 0.3}, 2), Stage({other: 1.0})])
-    assert [curriculum.index(i) for i in range(4)] == [0, 0, 1, 1]
+    assert [curriculum.stages[0].finished(i, 0) for i in range(4)] == [False, False, True, True]
     with pytest.raises(ValueError, match="unique names"):
         PolicySpec(name="test", algorithm=FastSAC(), rewards=[], train=curriculum, eval=[replace(s)])
 

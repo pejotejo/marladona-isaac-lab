@@ -173,6 +173,7 @@ class SoccerMotionAction(BaseMovementAction):
 
         self.ball = env.ball
         shape = (self.num_envs, self.num_agents_per_env)
+        self.on_kick = None
         self._kick_active = torch.zeros(shape, dtype=torch.bool, device=self.device)
         self._kick_was_requested = torch.zeros(
             shape, dtype=torch.bool, device=self.device
@@ -352,6 +353,8 @@ class SoccerMotionAction(BaseMovementAction):
             env_ids=env_ids,
         )
 
+        if self.on_kick is not None:
+            self.on_kick(env_ids, agent_ids, self._kick_target[env_ids, agent_ids])
         self._kick_active[env_ids, agent_ids] = False
 
     def _apply_ball_friction(self):

@@ -74,6 +74,11 @@ class World:                       # N = number of envs, T = robots per team
     last_owner_team: Tensor   # [N] most recent unambiguous owner team, -1 if none yet
     last_owner_robot: Tensor  # [N] corresponding robot slot
     goal: Tensor         # [N] int  +1 own team scored this step, -1 conceded, 0 none
+    kicked: Tensor        # [N] true only when the learner executed a kick this step
+    kick_target: Tensor   # [N,2] latched target, ego metres
+    kick_origin: Tensor   # [N,2] ball position when impulse was applied
+    kick_opponents: Tensor # [N,T,2] defender positions at that substep
+    timeout: Tensor       # [N] reached scenario duration
     ball_in_field: Tensor  # [N] bool
     field_length: Tensor # [N]
     field_width: Tensor  # [N]
@@ -82,6 +87,8 @@ class World:                       # N = number of envs, T = robots per team
 
     def mirrored(self) -> World: ...   # opponent's view: swap own/opp, rotate by pi
 ```
+
+Isaac fills the kick fields on terminal/pre-reset transitions. Their geometry matters only for rows with `kicked` true. Mirroring rotates the original learner's event geometry. Synthetic/adaptor snapshots can omit the event fields. The core provides `goal_progress(ball, field_length)`, `estimated_ball_speed(world)` and `arrival_chance(ball, target, opp_pos, opp_active, ball_speed, cfg)`. The lane model uses finite-segment geometry and active masks.
 
 Signals, rewards, metrics are all `fn(world) -> Tensor[N]` (float or bool). One function shape
 for everything; a reward can be reused as a metric and vice versa.
@@ -144,11 +151,11 @@ POLICY = PolicySpec(
     eval=[...],
     field_level=(3, 3),
     num_envs=1024,
+    team_size=5,    # defaults to 3; maximum 5
 )
 ```
 
-`Curriculum` = ordered list of `Stage(scenarios: dict[Scenario, weight], until_iteration: int|None)`.
-Stage selection uses the environment step counter. Training always starts a fresh curriculum.
+`Curriculum` holds ordered stages. `Stage(scenarios, until_iteration=None, until=None, min_iterations=0)` can advance at an absolute iteration or on a performance predicate. The minimum applies to time spent in the current stage. Training evaluates the predicate at log intervals with completions, pooling individual completed episodes across scenarios. It advances at most one stage per step. The log records previous and new stage indices. Training always starts a fresh curriculum.
 
 The stage boundary selects the distribution for the next reset. A match already
 in progress finishes its sampled scenario. Training log means use only episodes completed in the interval. An interval
@@ -163,8 +170,9 @@ Scenario runs defer recovery until the next control step so the reward and
 recorder see the crossing. Idle robots retain real parked poses in FastSAC's
 fixed-size observation and have a false World active mask.
 
-TODO: add periodic opponent snapshots when a policy specifies a refresh schedule.
-Fixed checkpoint controllers can already replay an earlier version of the learner.
+At reset, `OneOf(*controls, weights=None)` resolves each robot's controller independently. Scripted tuple parameters persist for the episode. `wander` hashes a sampled seed and time period into a waypoint and can notice a nearby ball.
+
+`SelfPlay(pool=5, fallback=...)` chooses from the most recent numbered checkpoints in the current run plus compatible partner checkpoints. Run directories contribute all checkpoints/*.pt. The adapter refreshes both current-run and partner directories on self-play draws at most every 250 steps. A running match retains its choice. The actor cache holds at most 32 paths. Evaluation uses the evaluated deterministic actor for self-play. Checkpoint controllers consume the selected robot's team-relative observations on either side. An empty training pool falls back to greedy chase by default.
 
 Evaluation writes directly to a directory named for the checkpoint, seed, and episode count. Repeating the same evaluation requires `--force`. Markdown reports show a table per scenario, with runs in columns.
 
@@ -208,8 +216,8 @@ Episode JSON (`schema: "soccer_eval.episode/1"`, columnar, ego frame, rounded to
 ## CLI
 
 ```
-uv run python -m subpolicies train midfield [--num_envs N] [--iterations K] [--tag x]
-uv run python -m subpolicies eval  midfield --run <run dir> [--checkpoint model_5000.pt] [--episodes 20]
+uv run python -m subpolicies train midfield [--num_envs N] [--iterations K] [--tag x] [--device cuda:0] [--partners PATH ...]
+uv run python -m subpolicies eval  midfield --run <run dir> [--checkpoint model_5000.pt] [--episodes 20] [--device cuda:0]
 uv run python -m soccer_eval view   <eval dir>...    # (re)build replay.rrd and open it in rerun
 uv run python -m soccer_eval report <eval dir>...    # markdown comparison table to stdout
 ```
