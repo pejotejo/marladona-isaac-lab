@@ -19,13 +19,13 @@ def test_build_replay(tmp_path):
             {"team": "own", "index": 0, "control": "learner"},
             {"team": "opp", "index": 0, "control": "bot:keeper"},
         ],
-        "reward_weights": {"goal": 10},
+        "reward_weights": {"goal": 10, "cost": -2},
         "frames": {
             "t": [0.0, 0.08],
             "ball": [[0, 0], [0.1, 0]],
             "owner": [-1, 0],
             "robots": [[[0, 0, 0], [1, 0, 3.14]], [[0.1, 0, 0], [1, 0, 3.14]]],
-            "reward": {"goal": [0, 10]},
+            "reward": {"goal": [0, 10], "cost": [0, -2]},
             "events": [{"t": 0.08, "type": "goal"}],
         },
     }
@@ -33,4 +33,15 @@ def test_build_replay(tmp_path):
     out = tmp_path / "replay.rrd"
     assert build([tmp_path], out) == out
     assert out.stat().st_size > 0
-    assert "/reward/total" in load_recording(out).schema().entity_paths()
+    recording = load_recording(out)
+    paths = recording.schema().entity_paths()
+    assert {"/rewards", "/reward/goal", "/reward/total", "/reward_cum/goal", "/reward_cum/total"} <= set(paths)
+    assert "/events" not in paths and "/episode" not in paths
+    batch = next(c.to_record_batch() for c in recording.chunks() if c.entity_path == "/rewards")
+    documents = batch.column("TextDocument:text").to_pylist()
+    assert len(documents) == 2
+    final = documents[-1][0]
+    assert final.index("goal ×10") < final.index("cost ×-2") < final.index("TOTAL")
+    assert "**+10.000** | 10.000 | " + "■" * 12 in final
+    assert "**-2.000** | -2.000 | □□" in final
+    assert "**TOTAL** | **8.000** | **8.000**" in final

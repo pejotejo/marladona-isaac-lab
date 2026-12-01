@@ -152,7 +152,7 @@ Stage selection uses the environment step counter. Training always starts a fres
 The stage boundary selects the distribution for the next reset. A match already
 in progress finishes its sampled scenario. Training log means use only episodes completed in the interval. An interval
 without completions has empty means.
-An evaluation starts each episode with seed `--seed + episode`, for every scenario.
+Evaluation resets each scenario once with `--seed` and samples its episodes as a batch. Episode k is the first episode in environment k.
 The first-touch metric is null for episodes without learner possession. Its
 summary sample size counts only episodes with a touch. End reason entries are
 binary indicators per episode; the Markdown table also shows their counts.
@@ -217,6 +217,6 @@ uv run python -m soccer_eval report <eval dir>...    # markdown comparison table
 
 We do not build a custom UI. [rerun](https://rerun.io) (`rerun-sdk`) shows the replays: each
 episode is one rerun recording; the pitch is a 2D view (field lines, goals, robots with heading,
-ball + trail, owner), every reward term is a scalar time series on the same timeline (so you see
-which reward fires how strongly while scrubbing), events are text logs, and episode metrics are a
-text document. Numbers for comparing checkpoints live in `summary.md` / `report`, not in the viewer.
+ball + trail, owner), the Rewards document shows weighted step and cumulative values, and the chart tabs show cumulative
+and per-step rewards for each term and the total.
+Numbers for comparing checkpoints live in `summary.md` / `report`.

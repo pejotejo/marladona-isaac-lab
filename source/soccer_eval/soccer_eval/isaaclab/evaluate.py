@@ -1,8 +1,10 @@
 from shutil import rmtree
+from time import perf_counter
 
 from ..metrics import DEFAULT_METRICS
-from ..record import Replay, write_episode, write_summary
+from ..record import Replay, cpu_snapshot, write_episode, write_summary
 from ..scenario import Stage
+from ..signals import EVENTS
 from ..tracker import EpisodeTracker
 from ..viewer import build
 from .control import load_actor
@@ -27,38 +29,42 @@ def evaluate(policy, args):
         rmtree(out)
     out.mkdir(parents=True, exist_ok=False)
     stages = [Stage({s: 1.0}) for s in policy.eval]
-    env = ScenarioEnv(policy, stages, 1, args.seed, args.device)
+    env = ScenarioEnv(policy, stages, args.episodes, args.seed, args.device)
     try:
         actor = load_actor(path, env)
         weights = {r.name: r.weight for r in policy.rewards}
         results = []
+        started = perf_counter()
+        matches = env.matches
         for j, scenario in enumerate(policy.eval):
-            env.matches.stage = j
-            for episode in range(args.episodes):
-                seed = args.seed + episode
-                env.unwrapped.seed(seed)
-                obs = env.reset()
-                tracker = EpisodeTracker((*DEFAULT_METRICS, *policy.metrics))
-                replay = Replay(
-                    policy.name, path.stem, scenario, episode, seed, weights, snapshot(env.unwrapped), 0
-                )
-                while True:
-                    obs, _, done, _ = env.step(actor(obs))
-                    m = env.matches
-                    tracker.update(m.terminal, m.terms)
-                    replay.append(m.terminal, m.terms)
-                    if done.item():
-                        break
-                reason = m.names[m.reason.item()]
-                record = replay.finish(reason, tracker.finish([0])[0])
-                write_episode(out, record)
-                results.append(
-                    {"scenario": scenario.name, "metrics": record["metrics"], "end_reason": reason}
-                )
-                print(
-                    f"{scenario.name} episode {episode}: {reason} at {m.terminal.t.item():.2f}s",
-                    flush=True,
-                )
+            matches.stage = j
+            env.unwrapped.seed(args.seed)
+            obs = env.reset()
+            world = cpu_snapshot(snapshot(env.unwrapped))
+            active = {
+                k: Replay(policy.name, path.stem, scenario, k, args.seed, weights, world, k)
+                for k in range(args.episodes)
+            }
+            tracker = EpisodeTracker((*DEFAULT_METRICS, *policy.metrics))
+            while active:
+                obs, _, done, _ = env.step(actor(obs))
+                world = cpu_snapshot(matches.terminal)
+                terms = {name: values.cpu() for name, values in matches.terms.items()}
+                events = {name: fn(world) for name, fn in EVENTS.items()}
+                tracker.update(world, terms)
+                for replay in active.values():
+                    replay.append(world, terms, events)
+                finished = [k for k, ended in enumerate(done.tolist()) if ended and k in active]
+                if not finished:
+                    continue
+                reasons = matches.reason[finished].tolist()
+                for k, code, metrics in zip(finished, reasons, tracker.finish(finished)):
+                    reason = matches.names[code]
+                    record = active.pop(k).finish(reason, metrics)
+                    write_episode(out, record)
+                    results.append({"scenario": scenario.name, "metrics": record["metrics"], "end_reason": reason})
+                    print(f"{scenario.name} episode {k}: {reason} at {world.t[k]:.2f}s", flush=True)
+        print(f"Rollout {perf_counter() - started:.3f}s", flush=True)
         write_summary(out, results)
         build([out], out / "replay.rrd")
         print(f"Evaluation {out / 'summary.md'}", flush=True)

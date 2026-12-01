@@ -10,10 +10,9 @@ uv run python -m subpolicies view "$EVAL"
 uv run python -m soccer_eval report "$EVAL" "$OTHER_EVAL"
 ```
 
-Training prints the run directory (`RUN`). Evaluation defaults to the highest numbered checkpoint. Select another with `--checkpoint model_0001000.pt`. Each scenario gets the requested number of seeded episodes. Read `eval/<checkpoint>_seed<seed>_n<episodes>/summary.md`. Training and evaluation always run headless. `view` builds `replay.rrd` and serves Rerun's web viewer on ports 9090 (page) and 9876 (data); it prints a URL for this machine's hostname. Set `SOCCER_EVAL_HOST` to the Tailscale name or IP if the hostname does not resolve from your laptop. Use `--force` to replace an existing evaluation with the same settings. Both `view` and `report` accept multiple evaluation directories.
+Training prints the run directory (`RUN`). Evaluation defaults to the highest numbered checkpoint. Select another with `--checkpoint model_0001000.pt`. Each scenario gets the requested number of seeded episodes. Read `eval/<checkpoint>_seed<seed>_n<episodes>/summary.md`. Training and evaluation always run headless. `view` builds `replay.rrd` and serves Rerun's web viewer on ports 9877 (page) and 9876 (data); it prints a URL with this machine's Tailscale name (from `tailscale status`), falling back to the hostname; `SOCCER_EVAL_HOST` overrides it. Busy ports fall back to free ones. Use `--force` to replace an existing evaluation with the same settings. Both `view` and `report` accept multiple evaluation directories.
 
 - **Scenario** — define a `Scenario` like those in `subpolicies/midfield/scenarios.py`. The learner occupies `own[0]`. Missing slots park off-field. Give other robots a `Bot`, `Scripted`, or `Checkpoint` controller. `Point` and `Box` use normalized field coordinates. `NearBall` and `NearRobot` use metre radii. Use `angle=(lo, hi)` for a sector in ego-frame radians. Boxes and relative regions accept `min_gap` in metres from the ball and earlier robots. A robot anchor must occur earlier in own-then-opponent roster order.
-- **Reward** — write a function from `World` to one value per match. Add `Reward(name, fn, weight)` to the policy. Weights apply per transition. `owner_team` measures current control. Possession gains and losses require a change between known teams, including across loose-ball frames. Positive x always points towards the opposing goal.
 - **Metric** — add `Metric(name, fn, reduce)` to the policy. Built-in metrics and weighted episode reward sums are automatic. A missing first touch is null and excluded from its summary mean. End-reason means are fractions and the Markdown table gives counts.
 - **Policy** — add `subpolicies/<name>/__init__.py` exporting a `POLICY` instance. Supply FastSAC overrides, rewards, optional metrics, a weighted training curriculum, and separately named held-out scenarios. Stage boundaries take effect on subsequent match resets. Training starts at iteration zero. Curriculum resume is unsupported.
 
@@ -23,3 +22,38 @@ Available policies are `midfield` (advance and score), `ball_duel` (contest poss
 For a scripted robot, use e.g. `Scripted(chase, speed=(0.12, 0.30))`. The match samples tuple parameters uniformly at reset and keeps them for the episode. Scalar arguments pass through unchanged. Behaviours use `world.t` for timing.
 
 Training saves the policy package in `policy_src/` and the effective algorithm settings, seed, environment count, Git SHA, and dirty flag in `spec.json`. Training log means are grouped by scenario and cover episodes completed in the interval.
+
+## Adding a reward
+
+At each control step, `snapshot()` in `soccer_eval/isaaclab/env.py` reads the simulator into a batched `World`. A reward function returns one value per match. Positions use the ego team's field frame, with the origin at midfield and the opposing goal at +x. In the table, N is the number of matches and T is the number of robot slots per team.
+
+| Field | Shape | Meaning |
+|---|---|---|
+| `dt`, `t` | scalar, [N] | Control step and time since episode start, in seconds |
+| `ball_pos`, `ball_vel` | [N, 2] | Ball position (m) and velocity (m/s), in field x, y |
+| `own_pose`, `opp_pose` | [N, T, 3] | Field x, y (m) and yaw (rad). `own_pose[:, 0]` is the learner |
+| `own_vel`, `opp_vel` | [N, T, 2] | Robot velocity along field x, y (m/s) |
+| `own_active`, `opp_active` | [N, T] | Boolean masks. False marks a parked slot |
+| `owner_team`, `owner_robot` | [N] each | Current unambiguous owner. Team 0 is own, 1 is opponent. Robot is the slot within that team. Both are −1 for a loose or contested ball |
+| `last_owner_team`, `last_owner_robot` | [N] each | Most recent unambiguous owner, retained while the ball is loose or contested. Both are −1 until first possession |
+| `goal`, `ball_in_field` | [N] each | Goal this step (+1 scored, −1 conceded, 0 neither) and whether the ball is inside the field (bool) |
+| `field_length`, `field_width`, `goal_width` | [N] each | Full field and goal dimensions (m) |
+| `prev` | World or None | Pre-transition snapshot for deltas and events. Its own `prev` is None |
+
+Helpers in `soccer_eval/signals.py` calculate learner–ball distance, ball progress and possession changes. For example, add this to `subpolicies/<policy>/rewards.py` alongside the existing `signals` and `Reward` imports, after the `REWARDS` list:
+
+```python
+def close_to_ball(world):
+    distance = signals.ego_ball_distance(world)
+    return 1 / (1 + distance)
+
+REWARDS.append(Reward("close_to_ball", close_to_ball, 0.1))
+```
+
+The weighted term appears automatically in `summary.md` as `reward/close_to_ball`, in the completed-episode means in `train_log.jsonl`, and in the replay.
+
+## Reading the replay
+
+**Step** is the weighted value a term gave at the selected control step (0.08 s).
+**Cumulative** is the running sum since episode start, showing how much that term has contributed so far.
+Pick an episode from the recordings list in the left panel. To open it, click the leftmost of the three panel buttons at the top right. Scrub the timeline to follow the pitch and reward table, or switch between the Cumulative reward and Step reward charts.

@@ -1,4 +1,5 @@
 import json
+from dataclasses import fields, replace
 from pathlib import Path
 from statistics import fmean, pstdev
 
@@ -24,6 +25,12 @@ def rounded(value):
     if isinstance(value, list):
         return [rounded(v) for v in value]
     return round(value, 3)
+
+
+def cpu_snapshot(world):
+    """Copy the batch and its pre-transition state before indexing individual matches."""
+    tensors = {f.name: getattr(world, f.name).cpu() for f in fields(world) if f.name not in ("dt", "prev")}
+    return replace(world, **tensors, prev=cpu_snapshot(world.prev) if world.prev else None)
 
 
 class Replay:
@@ -65,7 +72,7 @@ class Replay:
         }
         self.append(world, {})
 
-    def append(self, world, rewards):
+    def append(self, world, rewards, events=None):
         i = self.index
         t = round(world.t[i].item(), 3)
         f = self.frames
@@ -82,8 +89,10 @@ class Replay:
         for key, values in f["reward"].items():
             values.append(rounded(rewards[key][i].item()) if rewards else 0.0)
         if world.prev:
-            for name, fn in EVENTS.items():
-                if fn(world)[i]:
+            if events is None:
+                events = {name: fn(world) for name, fn in EVENTS.items()}
+            for name, hits in events.items():
+                if hits[i]:
                     f["events"].append({"t": t, "type": name})
 
     def finish(self, reason, metrics):

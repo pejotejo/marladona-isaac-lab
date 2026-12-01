@@ -1,5 +1,6 @@
 """Write evaluation episodes as selectable recordings in one Rerun file."""
 
+import json
 import os
 import socket
 import subprocess
@@ -20,19 +21,21 @@ TEAM_COLORS = {"own": [80, 175, 255], "opp": [255, 115, 100]}
 def _blueprint():
     return rrb.Blueprint(
         rrb.Vertical(
-            rrb.Tabs(
-                rrb.Spatial2DView(name="Pitch", origin="/pitch", background=[27, 85, 58]),
-                rrb.TextLogView(name="Events", origin="/events"),
-                rrb.TextDocumentView(name="Episode", origin="/episode"),
-                active_tab="Pitch",
-            ),
             rrb.Horizontal(
-                rrb.TimeSeriesView(name="Step reward", origin="/reward"),
-                rrb.TimeSeriesView(name="Cumulative reward", origin="/reward_cum"),
+                rrb.Spatial2DView(name="Pitch", origin="/pitch", background=[27, 85, 58]),
+                rrb.TextDocumentView(name="Rewards", origin="/rewards"),
+                column_shares=[3, 2],
             ),
-            row_shares=[2, 1],
+            rrb.Tabs(
+                rrb.TimeSeriesView(name="Cumulative reward", origin="/reward_cum"),
+                rrb.TimeSeriesView(name="Step reward", origin="/reward"),
+                active_tab="Cumulative reward",
+            ),
+            row_shares=[3, 1],
         ),
-        rrb.TimePanel(timeline="t"),
+        rrb.BlueprintPanel(state="collapsed"),
+        rrb.SelectionPanel(state="collapsed"),
+        rrb.TimePanel(state="collapsed", timeline="t"),
     )
 
 
@@ -76,20 +79,36 @@ def _play(rec, frames, robots):
         )
 
 
-def _rewards(rec, frames):
+def _rewards(rec, frames, weights):
     times = [rr.TimeColumn("t", duration=frames["t"])]
-    total = np.zeros(len(frames["t"]))
-    series = {}
-    for term, values in frames["reward"].items():
-        name = rr.escape_entity_path_part(term)
-        series["terms/total" if name == "total" else name] = values
-        total += values
-    series["total"] = total
-    for name, values in series.items():
-        rec.send_columns(f"reward/{name}", indexes=times, columns=rr.Scalars.columns(scalars=values))
-        rec.send_columns(
-            f"reward_cum/{name}", indexes=times, columns=rr.Scalars.columns(scalars=np.cumsum(values))
-        )
+    steps = frames["reward"]
+    cumulative = {name: np.cumsum(values) for name, values in steps.items()}
+    total = sum(steps.values(), start=np.zeros(len(frames["t"])))
+    for name, values in steps.items():
+        path = "terms/total" if name == "total" else rr.escape_entity_path_part(name)
+        rec.send_columns(f"reward/{path}", indexes=times, columns=rr.Scalars.columns(scalars=values))
+        rec.send_columns(f"reward_cum/{path}", indexes=times, columns=rr.Scalars.columns(scalars=cumulative[name]))
+    total_cum = np.cumsum(total)
+    rec.send_columns("reward/total", indexes=times, columns=rr.Scalars.columns(scalars=total))
+    rec.send_columns("reward_cum/total", indexes=times, columns=rr.Scalars.columns(scalars=total_cum))
+
+    documents = []
+    for i in range(len(total)):
+        order = sorted(steps, key=lambda name: abs(cumulative[name][i]), reverse=True)
+        peak = abs(cumulative[order[0]][i]) if order else 0
+        rows = ["| Term | Step | Cumulative | |", "|---|---:|---:|---|"]
+        for name in order:
+            value, running = steps[name][i], cumulative[name][i]
+            length = round(12 * abs(running) / peak) if peak else 0
+            bar = ("□" if running < 0 else "■") * length
+            step = f"**{value:+.3f}**" if value else "0"
+            rows.append(f"| {name} ×{weights[name]:g} | {step} | {running:.3f} | {bar} |")
+        rows.append(f"| **TOTAL** | **{total[i]:.3f}** | **{total_cum[i]:.3f}** | |")
+        documents.append("\n".join(rows))
+    rec.send_columns(
+        "rewards", indexes=times,
+        columns=rr.TextDocument.columns(text=documents, media_type=["text/markdown"] * len(documents)),
+    )
 
 
 def _record(ep, run, path, blueprint):
@@ -98,15 +117,9 @@ def _record(ep, run, path, blueprint):
     try:
         name = f"{run}/{ep['checkpoint']}/{ep['scenario']}/ep{ep['episode']}"
         rec.send_recording_name(name)
-        metrics = [f"- {key}: {value}" for key, value in ep["metrics"].items()]
-        summary = "\n".join([f"# {name}", "", f"End reason: {ep['end_reason']}", "", *metrics])
-        rec.log("episode", rr.TextDocument(summary, media_type="text/markdown"), static=True)
         _pitch(rec, ep["field"])
         _play(rec, ep["frames"], ep["robots"])
-        _rewards(rec, ep["frames"])
-        for event in ep["frames"]["events"]:
-            rec.set_time("t", duration=event["t"])
-            rec.log("events", rr.TextLog(event["type"]))
+        _rewards(rec, ep["frames"], ep["reward_weights"])
     finally:
         rec.disconnect()
 
@@ -151,12 +164,21 @@ def show(dirs: list[Path]):
     eval_dirs = expand(dirs)
     out = dirs[0] / "replay.rrd" if len(eval_dirs) > 1 else eval_dirs[0] / "replay.rrd"
     replay = build(eval_dirs, out)
-    host = os.environ.get("SOCCER_EVAL_HOST", socket.gethostname())
-    web, grpc = free_port(9090), free_port(9876)
+    host = os.environ.get("SOCCER_EVAL_HOST") or tailscale_name() or socket.gethostname()
+    web, grpc = free_port(9877), free_port(9876)  # not 9090: Cockpit often owns it
     data = quote(f"rerun+http://{host}:{grpc}/proxy", safe="")
     print(f"Replay: {replay}\nOpen http://{host}:{web}/?url={data}  (Ctrl+C stops the server)", flush=True)
     command = [sys.executable, "-m", "rerun", "--web-viewer", "--web-viewer-port", str(web), "--port", str(grpc)]
     subprocess.run([*command, replay], check=True)
+
+
+def tailscale_name() -> str | None:
+    """This machine's Tailscale DNS name (e.g. host.tailnet.ts.net), or None without Tailscale."""
+    try:
+        status = subprocess.run(["tailscale", "status", "--json"], check=True, capture_output=True, text=True, timeout=5)
+        return json.loads(status.stdout)["Self"]["DNSName"].rstrip(".") or None
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return None
 
 
 def free_port(preferred: int) -> int:
