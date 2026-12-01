@@ -128,7 +128,9 @@ def build(eval_dirs: list[Path], out: Path) -> Path:
         if len(recordings) > 1:
             replay = Path(tmp) / "merged.rrd"
             subprocess.run(
-                [sys.executable, "-m", "rerun", "rrd", "merge", *recordings, "-o", replay], check=True
+                [sys.executable, "-m", "rerun", "rrd", "merge", *recordings, "-o", replay],
+                check=True,
+                env={**os.environ, "RUST_LOG": "warn"},
             )
         replay.replace(out)
     return out
@@ -150,6 +152,20 @@ def show(dirs: list[Path]):
     out = dirs[0] / "replay.rrd" if len(eval_dirs) > 1 else eval_dirs[0] / "replay.rrd"
     replay = build(eval_dirs, out)
     host = os.environ.get("SOCCER_EVAL_HOST", socket.gethostname())
-    data = quote(f"rerun+http://{host}:9876/proxy", safe="")
-    print(f"Replay: {replay}\nOpen http://{host}:9090/?url={data}  (Ctrl+C stops the server)", flush=True)
-    subprocess.run([sys.executable, "-m", "rerun", "--web-viewer", replay], check=True)
+    web, grpc = free_port(9090), free_port(9876)
+    data = quote(f"rerun+http://{host}:{grpc}/proxy", safe="")
+    print(f"Replay: {replay}\nOpen http://{host}:{web}/?url={data}  (Ctrl+C stops the server)", flush=True)
+    command = [sys.executable, "-m", "rerun", "--web-viewer", "--web-viewer-port", str(web), "--port", str(grpc)]
+    subprocess.run([*command, replay], check=True)
+
+
+def free_port(preferred: int) -> int:
+    """The preferred port if it is free, otherwise any free one."""
+    for port in (preferred, 0):
+        with socket.socket() as s:
+            try:
+                s.bind(("", port))
+                return s.getsockname()[1]
+            except OSError:
+                continue
+    raise OSError("No free port")
