@@ -1,9 +1,12 @@
 """Write evaluation episodes as selectable recordings in one Rerun file."""
 
+import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import quote
 
 import numpy as np
 import rerun as rr
@@ -132,5 +135,9 @@ def build(eval_dirs: list[Path], out: Path) -> Path:
 
 
 def show(eval_dirs: list[Path]):
+    """Serve the replay in rerun's web viewer (headless; reachable from other machines, e.g. via Tailscale)."""
     replay = build(eval_dirs, eval_dirs[0] / "replay.rrd")
-    subprocess.run([sys.executable, "-m", "rerun", replay], check=True)
+    host = os.environ.get("SOCCER_EVAL_HOST", socket.gethostname())
+    data = quote(f"rerun+http://{host}:9876/proxy", safe="")
+    print(f"Replay: {replay}\nOpen http://{host}:9090/?url={data}  (Ctrl+C stops the server)", flush=True)
+    subprocess.run([sys.executable, "-m", "rerun", "--web-viewer", replay], check=True)

@@ -2,9 +2,8 @@ from isaaclab.app import AppLauncher
 
 
 def run(policy, args):
-    launcher = AppLauncher(
-        device=args.device, headless=args.headless, visualizer=[] if args.headless else ["kit"]
-    )
+    # Always headless: watch results in the rerun replay, not in Isaac Sim.
+    launcher = AppLauncher(device=args.device, headless=True, visualizer=[])
     try:
         if args.command == "train":
             from .train import train

@@ -26,7 +26,6 @@ def main():
         command.add_argument("policy")
         command.add_argument("--seed", type=int, default=7)
         command.add_argument("--device", default="cuda:0")
-        command.add_argument("--headless", action="store_true", default=command is evaluate)
     view = commands.add_parser("view")
     view.add_argument("eval_dirs", nargs="+", type=Path)
     args = parser.parse_args()
