@@ -54,12 +54,12 @@ The weighted term appears automatically in `summary.md` as `reward/close_to_ball
 
 ## Reading the replay
 
-Open the short URL printed by `view`, usually `http://<host>:9877/`. It uses the machine’s Tailscale name when available, or its hostname. Set `SOCCER_EVAL_HOST` to change the printed name. You can also open the short URL with any hostname or IP address that reaches the server. It redirects to Rerun’s web port and connects to the data port (normally 9876) using the address you entered. Busy ports fall back to free ones. Ctrl+C stops the servers. The generated `replay.rrd` stays in the evaluation or run directory.
+Open the short URL printed by `view`, usually `http://<host>:9877/`. It uses the machine’s Tailscale name when available, or its hostname. Set `SOCCER_EVAL_HOST` to change the printed name. You can also open the short URL with any hostname or IP address that reaches the server. That page serves Rerun’s web viewer itself, gzipped and cacheable, so the browser downloads the ~12 MB viewer once and later only the replay; the viewer connects to the data port (normally 9876) using the address you entered. Busy ports fall back to free ones. Ctrl+C stops the servers. The generated `replay.rrd` stays in the evaluation or run directory.
 
 **Step** is the weighted value a term gave at the selected control step (0.08 s).
 **Cumulative** is the running sum since episode start, showing how much that term has contributed so far.
-Each number has a gauge beside it. The step needle swings around the centre line on a log scale shared by all rows, so small and large steps both stay visible. The cumulative bar grows from the centre on a linear scale shared by all rows, TOTAL included. Green is positive, red is negative, grey is zero; left is negative. Terms stay ordered by absolute episode total.
+The **Step** and **Cumulative** tabs beside the pitch switch the reward table and the chart below it together. Each row has one gauge beside its number. On the Step tab, the needle swings around the centre line on a log scale shared by all rows, so small and large steps both stay visible. On the Cumulative tab, the bar grows from the centre on a linear scale shared by all rows, TOTAL included. Green is positive, red is negative, grey is zero; left is negative. Terms stay ordered by absolute episode total. Colours read in both Rerun's light and dark theme.
 
-On the pitch, L marks the learner (white ring), T0… its teammates and O0… the opponents. White arrows show heading.
+On the pitch, L marks the learner (white ring), T0… its teammates and O0… the opponents. White arrows show heading; each tag sits behind its robot.
 
-Pick an episode from the recordings list in the left panel. To open it, click the leftmost of the three panel buttons at the top right. Scrub the timeline to follow the pitch and reward bars, or switch between the Cumulative reward and Step reward charts.
+Pick an episode from the recordings list in the left panel. To open it, click the leftmost of the three panel buttons at the top right. Scrub the timeline to follow the pitch and reward bars, or switch between the Step and Cumulative tabs.

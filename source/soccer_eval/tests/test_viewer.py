@@ -43,10 +43,11 @@ def test_build_replay(tmp_path):
         batches = (c.to_record_batch() for c in recording.chunks() if c.entity_path == "/rewards/" + path)
         return next(batch.column(name).to_pylist() for batch in batches if name in batch.schema.names)
 
-    assert column("names", "Points2D:labels") == [["goal ×10", "cost ×-2", "TOTAL"]]
-    assert column("cost/values", "Points2D:labels") == [["-3.000", "-3.000"], ["+1.000", "-2.000"]]
-    arm = column("cost/arm", "LineStrips2D:strips")
-    cumulative = column("cost/cumulative", "LineStrips2D:strips")
+    assert column("names", "Points2D:labels") == [["term ×weight", "goal ×10", "cost ×-2", "TOTAL"]]
+    assert column("step/cost/value", "Points2D:labels") == [["-3.000"], ["+1.000"]]
+    assert column("cum/cost/value", "Points2D:labels") == [["-3.000"], ["-2.000"]]
+    arm = column("step/cost/arm", "LineStrips2D:strips")
+    cumulative = column("cum/cost/bar", "LineStrips2D:strips")
 
     def extent(frame):
         start, end = frame[0]

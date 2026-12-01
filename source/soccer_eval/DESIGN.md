@@ -23,6 +23,7 @@ source/soccer_eval/                 # installable package (editable uv path depe
     tracker.py      # EpisodeTracker: per-env accumulation of metrics + reward sums -> episode records
     record.py       # episode JSON writer/reader, summary.json + summary.md
     viewer.py       # episode JSON -> rerun recording (.rrd); rerun is the viewer
+    serve.py        # short URL on :9877, serves the rerun web viewer gzipped + cacheable
     __main__.py     # CLI without simulator: `view`, `report`
     isaaclab/       # THE ONLY place importing isaaclab / isaaclab_marl / rsl_marl
       env.py        # build env cfg, spawn injection, reward/termination injection, World extraction
