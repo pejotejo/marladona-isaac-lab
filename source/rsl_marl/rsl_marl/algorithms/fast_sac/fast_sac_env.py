@@ -5,7 +5,7 @@ from rsl_marl.modules.bots import Bots
 
 
 class FastSACEnv:
-    def __init__(self, env):
+    def __init__(self, env, other_actions=None):
         self.env = env
         self.unwrapped = env.unwrapped
         self.device = self.unwrapped.device
@@ -42,6 +42,7 @@ class FastSACEnv:
         self._bot_ids = data.bots_actor_index.nonzero(as_tuple=False).flatten()
 
         self.bot_policy = Bots(env, self.device)
+        self.other_actions = other_actions
         self._bot_roles = ["keeper"] + ["player"] * (game.num_agents_per_team - 1)
 
         self._actions = torch.zeros(
@@ -114,12 +115,12 @@ class FastSACEnv:
             )
 
         self._actions[self._learner_ids] = actions
-        self._actions[self._bot_ids] = self.bot_policy.act(
-            self._obs_dict["bots"],
-            self._actions,
-            self._bot_ids,
-            configs=self._bot_roles,
-        )
+        if self.other_actions is None:
+            self._actions[self._bot_ids] = self.bot_policy.act(
+                self._obs_dict["bots"], self._actions, self._bot_ids, configs=self._bot_roles
+            )
+        else:
+            self.other_actions(self._obs_dict, self._actions)
 
         obs_dict, rewards, terminated, truncated, info = self.env.step(self._actions)
 

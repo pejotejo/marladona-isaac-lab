@@ -87,7 +87,7 @@ class SoccerBall(EnvCoreData):
         closest_agent_distance = ball2agent_distance[
             torch.arange(self.num_envs).unsqueeze(-1),
             torch.arange(2).unsqueeze(0),
-            self.closest_agent_index.unsqueeze(1)[..., 0],
+            self.closest_agent_index,
         ]
 
         self.owning_team[...] = -1

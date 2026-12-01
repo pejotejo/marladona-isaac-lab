@@ -7,6 +7,7 @@ dependencies = [
     "isaaclab[isaacsim]==3.0.0",
     "isaaclab-marl",
     "rsl-marl",
+    "soccer-eval",
     "toml>=0.10.2",
 ]
 
@@ -42,6 +43,7 @@ override-dependencies = [
 isaaclab = { index = "pypi-public" }
 isaaclab-marl = { path = "source/isaaclab_marl", editable = true }
 rsl-marl = { path = "source/rsl_marl", editable = true }
+soccer-eval = { path = "source/soccer_eval", editable = true }
 omniverseclient = { index = "pypi-public" }
 torch = { index = "pytorch-cu130" }
 torchvision = { index = "pytorch-cu130" }

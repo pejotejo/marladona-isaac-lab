@@ -1,0 +1,222 @@
+# soccer_eval — design
+
+Small, simulator-independent toolkit to **define scenarios, rewards and metrics in plain
+Python**, train subpolicies on them, evaluate checkpoints, and **watch/read the results**.
+
+Guiding rules: simple data shapes, plain functions, no class hierarchies, no plugin
+registries, no config DSL. If 50 lines do it, don't write 500.
+
+## Layout
+
+```
+source/soccer_eval/                 # installable package (editable uv path dependency)
+  pyproject.toml
+  DESIGN.md  README.md
+  soccer_eval/
+    world.py        # World: one batched snapshot of the game (torch tensors) + mirrored()
+    signals.py      # small pure functions World -> Tensor[N] (has_ball, possession_lost, ...)
+    spawn.py        # Place regions (Point, Box, NearBall, ...) + sampling
+    scenario.py     # Scenario / Robot dataclasses, controller specs
+    behaviors.py    # scripted robot behaviours: World -> Command (pure torch)
+    rewards.py      # Reward(name, fn, weight) + weighted terms
+    metrics.py      # Metric(name, fn, reduce) + DEFAULT_METRICS
+    tracker.py      # EpisodeTracker: per-env accumulation of metrics + reward sums -> episode records
+    record.py       # episode JSON writer/reader, summary.json + summary.md
+    viewer.py       # episode JSON -> rerun recording (.rrd); rerun is the viewer
+    __main__.py     # CLI without simulator: `view`, `report`
+    isaaclab/       # THE ONLY place importing isaaclab / isaaclab_marl / rsl_marl
+      env.py        # build env cfg, spawn injection, reward/termination injection, World extraction
+      control.py    # controller dispatch (learner, bot, scripted, checkpoint, idle) -> 7-dim actions
+      train.py      # FastSAC training loop wiring, run dir, train_log.jsonl
+      evaluate.py   # evaluation runner -> episodes + summary + replay.rrd
+  tests/            # CPU-only tests of the pure core (no Isaac Sim)
+
+subpolicies/                         # repo root: everything policy-specific
+  __main__.py      # `uv run python -m subpolicies train|eval <policy> ...`
+  common.py        # shared FastSAC defaults
+  midfield/  ball_duel/  defense/  positioning/
+     __init__.py   # POLICY = PolicySpec(...)
+     rewards.py    # REWARDS = [Reward(...), ...]
+     scenarios.py  # TRAIN = Curriculum(...), EVAL = [Scenario(...), ...]
+```
+
+The core (`soccer_eval/*` except `soccer_eval/isaaclab/`) imports only stdlib, numpy and torch.
+That is what makes it reusable with another simulator: write another adapter that produces
+`World` objects and applies spawns/actions.
+
+## Frames and units
+
+* All core code works in the **ego frame**: field centre is origin, the ego team attacks **+x**,
+  units are metres / seconds / radians. The adapter converts from simulator frames
+  (blue attacks −x in isaaclab_marl) so reward code never mirrors anything.
+* Spawn regions use **field-normalised coordinates** `x, y ∈ [-1, 1]` (x = −1 own goal line,
+  +1 opponent goal line) so scenarios survive field-size changes. `NearBall`/`NearRobot` regions
+  are in metres relative to the anchor, with optional ego-frame angle bounds in radians. Boxes and relative regions can require a minimum gap in metres from the ball and all previously placed robots.
+
+## Data shapes
+
+```python
+@dataclass
+class World:                       # N = number of envs, T = robots per team
+    dt: float
+    t: Tensor            # [N] seconds since episode start
+    ball_pos: Tensor     # [N,2]
+    ball_vel: Tensor     # [N,2]
+    own_pose: Tensor     # [N,T,3] x, y, yaw ; own_pose[:,0] is the ego/learner robot
+    own_vel: Tensor      # [N,T,2]
+    opp_pose: Tensor     # [N,T,3]
+    opp_vel: Tensor      # [N,T,2]
+    own_active: Tensor   # [N,T] bool (False = parked/idle robot)
+    opp_active: Tensor   # [N,T] bool
+    owner_team: Tensor   # [N] int  -1 none, 0 own, 1 opp
+    owner_robot: Tensor  # [N] int  index inside owner team, -1 none
+    last_owner_team: Tensor   # [N] most recent unambiguous owner team, -1 if none yet
+    last_owner_robot: Tensor  # [N] corresponding robot slot
+    goal: Tensor         # [N] int  +1 own team scored this step, -1 conceded, 0 none
+    ball_in_field: Tensor  # [N] bool
+    field_length: Tensor # [N]
+    field_width: Tensor  # [N]
+    goal_width: Tensor   # [N]
+    prev: World | None   # previous step (its .prev is None) -> events/deltas
+
+    def mirrored(self) -> World: ...   # opponent's view: swap own/opp, rotate by pi
+```
+
+Signals, rewards, metrics are all `fn(world) -> Tensor[N]` (float or bool). One function shape
+for everything; a reward can be reused as a metric and vice versa.
+
+```python
+Reward(name: str, fn: Callable[[World], Tensor], weight: float)
+Metric(name: str, fn: Callable[[World], Tensor], reduce: "sum"|"mean"|"max"|"min"|"last"|"any",
+       description: str = "")
+```
+
+Every evaluation automatically reports, per scenario: `DEFAULT_METRICS` + each policy metric +
+each reward term's episode sum (`reward/<name>`) + episode length + end reason counts.
+
+Starting default metrics (extend freely): goals_for, goals_against, possession_team (fraction),
+possession_ego (fraction), ball_gains, ball_losses, ball_progress_m (ball x last − first),
+ball_out, time_to_first_touch_s, mean_ego_ball_dist_m.
+
+## Scenarios
+
+```python
+@dataclass
+class Robot:
+    place: Place                    # where it spawns
+    yaw: tuple[float,float] | str = "face_ball"
+    control: Control = LEARNER      # LEARNER | Bot("player"|"keeper") | Scripted(fn, **params)
+                                    # | Checkpoint(path) | IDLE (parked off-field, zero action)
+
+@dataclass
+class Scenario:
+    name: str
+    ball: Place
+    own: list[Robot]                # own[0] must be the learner; missing slots -> IDLE
+    opp: list[Robot]
+    ball_speed: tuple[float,float] = (0.0, 0.0)          # m/s range, sampled
+    ball_heading: tuple[float,float] = (-pi, pi)          # rad range, ego frame
+    duration_s: float = 20.0
+    end_on: tuple[str, ...] = ("goal", "ball_out")   # also "possession_lost", "possession_gained"
+```
+
+Training samples spawns uniformly inside each region; evaluation samples its **own, different**
+scenarios with a fixed seed so results are reproducible. `PolicySpec` validation refuses eval
+scenario names that also appear in training.
+
+Scripted behaviours (`behaviors.py`) are pure functions returning a `Command` (move target /
+facing / max speed / optional kick target+strength). The adapter turns commands into the
+simulator's 7-dim action. Opponent behaviours receive `world.mirrored()` so they also "attack +x".
+The callable is `fn(world, index, **params)`, where `index` selects the controlled
+robot in `world.own_pose`. Move and kick targets use metres, facing uses radians,
+and maximum speed uses metres per second. Tuple parameters are sampled per environment at reset. Scalars remain scalars. Kicks require an explicit request. Repeated attempts require rising edges. The default kick strength is 1.0.
+
+## Policy definition (subpolicies/<name>/__init__.py)
+
+```python
+POLICY = PolicySpec(
+    name="midfield",
+    algorithm=FastSAC(overrides={"num_learning_iterations": 20000}),   # only fast_sac for now
+    rewards=REWARDS,
+    metrics=[...],                          # policy specific extras
+    train=Curriculum([Stage(scenarios={open_play: 0.7, pressured: 0.3})]),  # 1 stage = no curriculum
+    eval=[...],
+    field_level=(3, 3),
+    num_envs=1024,
+)
+```
+
+`Curriculum` = ordered list of `Stage(scenarios: dict[Scenario, weight], until_iteration: int|None)`.
+Stage selection uses the environment step counter. Training always starts a fresh curriculum.
+
+The stage boundary selects the distribution for the next reset. A match already
+in progress finishes its sampled scenario. Training log means use only episodes completed in the interval. An interval
+without completions has empty means.
+An evaluation starts each episode with seed `--seed + episode`, for every scenario.
+The first-touch metric is null for episodes without learner possession. Its
+summary sample size counts only episodes with a touch. End reason entries are
+binary indicators per episode; the Markdown table also shows their counts.
+
+Isaac Lab normally recovers a ball at the border during physics substeps.
+Scenario runs defer recovery until the next control step so the reward and
+recorder see the crossing. Idle robots retain real parked poses in FastSAC's
+fixed-size observation and have a false World active mask.
+
+TODO: add periodic opponent snapshots when a policy specifies a refresh schedule.
+Fixed checkpoint controllers can already replay an earlier version of the learner.
+
+Evaluation writes directly to a directory named for the checkpoint, seed, and episode count. Repeating the same evaluation requires `--force`. Markdown reports show a table per scenario, with runs in columns.
+
+## Outputs (readable by humans and by Claude)
+
+```
+wks_logs/subpolicies/<policy>/<YYYY-mm-dd_HH-MM-SS>[_tag]/
+  policy_src/           # copy of the policy package
+  spec.json             # policy name, seed, environment count, algorithm config, git SHA and dirty flag
+  train_log.jsonl       # 1 line / log interval: iteration, stage, reward term means, metric means
+  checkpoints/model_<iter>.pt
+  eval/<checkpoint-stem>_seed<seed>_n<episodes>/
+    summary.json        # {scenario: {metric: {mean, std, n}}}
+    summary.md          # same, as markdown tables (first thing to read)
+    episodes/<scenario>/<k>.json   # replay frames, schema below
+    replay.rrd          # rerun recording of all episodes: `rerun replay.rrd`
+```
+
+Episode JSON (`schema: "soccer_eval.episode/1"`, columnar, ego frame, rounded to 3 decimals):
+
+```json
+{
+  "schema": "soccer_eval.episode/1",
+  "policy": "midfield", "checkpoint": "model_20000", "scenario": "eval_wide", "episode": 0, "seed": 7,
+  "dt": 0.08, "end_reason": "goal",
+  "field": {"length": 5.4, "width": 3.6, "goal_width": 1.44},
+  "robots": [{"team": "own", "index": 0, "control": "learner"}, {"team": "opp", "index": 0, "control": "bot:keeper"}],
+  "reward_weights": {"progress": 2.0, "goal": 100.0},
+  "frames": {
+    "t": [0.0, 0.08],
+    "ball": [[0.1, 0.0], [0.12, 0.0]],
+    "robots": [[[x, y, yaw], ...per robot], ...per frame],
+    "owner": [-1, 0],                       # index into "robots", -1 none
+    "reward": {"progress": [0.0, 0.03], "goal": [0, 0]},   # weighted per-step values
+    "events": [{"t": 3.2, "type": "possession_lost"}]
+  },
+  "metrics": {"goals_for": 1, "possession_ego": 0.41}
+}
+```
+
+## CLI
+
+```
+uv run python -m subpolicies train midfield [--num_envs N] [--iterations K] [--tag x]
+uv run python -m subpolicies eval  midfield --run <run dir> [--checkpoint model_5000.pt] [--episodes 20]
+uv run python -m soccer_eval view   <eval dir>...    # (re)build replay.rrd and open it in rerun
+uv run python -m soccer_eval report <eval dir>...    # markdown comparison table to stdout
+```
+
+## Viewer
+
+We do not build a custom UI. [rerun](https://rerun.io) (`rerun-sdk`) shows the replays: each
+episode is one rerun recording; the pitch is a 2D view (field lines, goals, robots with heading,
+ball + trail, owner), every reward term is a scalar time series on the same timeline (so you see
+which reward fires how strongly while scrubbing), events are text logs, and episode metrics are a
+text document. Numbers for comparing checkpoints live in `summary.md` / `report`, not in the viewer.

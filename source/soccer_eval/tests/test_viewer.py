@@ -1,0 +1,36 @@
+from rerun.recording import load_recording
+from soccer_eval.record import write_episode
+from soccer_eval.viewer import build
+
+
+def test_build_replay(tmp_path):
+    episode = {
+        "schema": "soccer_eval.episode/1",
+        "policy": "midfield",
+        "checkpoint": "model_20",
+        "scenario": "duel",
+        "episode": 0,
+        "seed": 7,
+        "dt": 0.08,
+        "end_reason": "goal",
+        "metrics": {"goals_for": 1},
+        "field": {"length": 5.4, "width": 3.6, "goal_width": 1.44},
+        "robots": [
+            {"team": "own", "index": 0, "control": "learner"},
+            {"team": "opp", "index": 0, "control": "bot:keeper"},
+        ],
+        "reward_weights": {"goal": 10},
+        "frames": {
+            "t": [0.0, 0.08],
+            "ball": [[0, 0], [0.1, 0]],
+            "owner": [-1, 0],
+            "robots": [[[0, 0, 0], [1, 0, 3.14]], [[0.1, 0, 0], [1, 0, 3.14]]],
+            "reward": {"goal": [0, 10]},
+            "events": [{"t": 0.08, "type": "goal"}],
+        },
+    }
+    write_episode(tmp_path, episode)
+    out = tmp_path / "replay.rrd"
+    assert build([tmp_path], out) == out
+    assert out.stat().st_size > 0
+    assert "/reward/total" in load_recording(out).schema().entity_paths()

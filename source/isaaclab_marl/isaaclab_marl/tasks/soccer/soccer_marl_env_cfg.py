@@ -380,6 +380,7 @@ class SoccerMARLEnvCfg(ManagerBasedRLEnvCfg):
     soccer_game = SoccerGameCfg()
 
     return_final_observations: bool = False
+    defer_ball_border_reset: bool = False
 
     def __post_init__(self):
         """Post initialization."""

@@ -175,13 +175,19 @@ class SoccerMARLEnv(ManagerBasedRLEnv):
         # note: checked here once to avoid multiple checks within the loop
         is_rendering = self.sim.is_rendering
 
+        # Scenario rewards sample crossings at the control-step boundary.
+        if self.cfg.defer_ball_border_reset:
+            self.ball.check_ball_location()
         # perform physics stepping
         for _ in range(self.cfg.decimation):
             self._sim_step_counter += 1
             # self.scene["ball"].data.root_state_w[...,2] = 1.0
             # set actions into buffers
             self.agents.step()
-            self.ball.step()
+            if self.cfg.defer_ball_border_reset:
+                self.ball.refresh_state()
+            else:
+                self.ball.step()
             self.ball.compute_ball2agent_states(self.agents.base_pose_w)
             if not capture_final:
                 self.env_data.step(self.ball.get_goal_status())
