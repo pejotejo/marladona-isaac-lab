@@ -11,13 +11,15 @@ class EpisodeTracker:
         self.values = {}
         self.steps = None
 
-    def update(self, world, rewards):
+    def update(self, world, rewards, diagnostics=None):
         if self.steps is None:
             self.steps = torch.zeros_like(world.t, dtype=torch.long)
         for metric in self.metrics:
             self._add(metric.name, metric.reduce, metric.fn(world).float())
         for name, value in rewards.items():
             self._add("reward/" + name, "sum", value)
+        for name, value in (diagnostics or {}).items():
+            self._add(name, "sum", value)
         self._add("episode_length_s", "last", world.t)
         self.steps += 1
 

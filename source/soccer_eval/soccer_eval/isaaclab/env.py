@@ -4,7 +4,6 @@ from isaaclab.managers import EventTermCfg, RewardTermCfg, TerminationTermCfg
 from isaaclab_marl.tasks.soccer.soccer_fast_sac_env_cfg import SoccerFastSACEnvCfg
 from rsl_marl.algorithms.fast_sac.fast_sac_env import FastSACEnv
 
-from ..rewards import weighted_terms
 from ..signals import EVENTS
 from ..spawn import sample_spawn
 from ..world import World, last_owner, rotate_pose
@@ -57,6 +56,7 @@ class MatchScenarios:
         self.names = ("duration", *EVENTS)
         self.ids = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
         self.controllers = controllers
+        self.memory = {}  # Reward state: per-match tensors, zeroed at reset.
         self.weights = []
         for stage in stages:
             self.weights.append(
@@ -97,6 +97,8 @@ class MatchScenarios:
     def re_sample_init_pos(self, env_ids):
         if not len(env_ids):
             return
+        for value in self.memory.values():
+            value[env_ids] = 0
         selection = torch.multinomial(self.weights[self.stage], len(env_ids), replacement=True)
         self.ids[env_ids] = selection
         data = self.env.env_data
@@ -128,7 +130,7 @@ class MatchScenarios:
             world.kick_origin = self.kick_origin.clone()
             world.kick_opponents = self.kick_opponents.clone()
             self.timeout = world.timeout = world.t + 1e-6 >= self.duration[self.ids]
-            self.terms = weighted_terms(self.policy.rewards, world)
+            self.terms, self.diagnostics = self.policy.reward(world, self.memory)
             self.reason = torch.zeros_like(self.ids)
             for i, (name, fn) in enumerate(EVENTS.items(), 1):
                 hit = self.end_on[name][self.ids] & fn(world)
@@ -174,8 +176,8 @@ class ScenarioEnv(FastSACEnv):
         cfg.defer_ball_border_reset = True
         cfg.events.scenario_spawn = EventTermCfg(func=reset_velocity, mode="reset")
         cfg.rewards = {
-            r.name: RewardTermCfg(func=reward_term, weight=1.0, params={"name": r.name})
-            for r in policy.rewards
+            name: RewardTermCfg(func=reward_term, weight=1.0, params={"name": name})
+            for name in policy.reward.weights
         }
         cfg.terminations = {
             "event": TerminationTermCfg(func=scenario_done),

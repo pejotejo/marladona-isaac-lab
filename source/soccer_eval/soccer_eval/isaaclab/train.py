@@ -40,7 +40,7 @@ class TrainingEnv(ScenarioEnv):
         m = self.matches
         scenario_ids = m.ids.clone()
         result = super().step(actions)
-        self.tracker.update(m.terminal, m.terms)
+        self.tracker.update(m.terminal, m.terms, m.diagnostics)
         ids = result[2].nonzero().flatten()
         if len(ids):
             for sid, row in zip(scenario_ids[ids].tolist(), self.tracker.finish(ids)):

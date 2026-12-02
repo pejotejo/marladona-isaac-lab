@@ -111,7 +111,7 @@ class FastSAC:
 class PolicySpec:
     name: str
     algorithm: FastSAC
-    rewards: list[Reward]
+    reward: Reward
     train: Curriculum
     eval: list[Scenario]
     metrics: list[Metric] = field(default_factory=list)

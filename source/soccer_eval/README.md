@@ -14,7 +14,7 @@ Training prints the run directory (`RUN`). Evaluation defaults to the highest nu
 
 - **Scenario** — define a `Scenario` like those in `subpolicies/midfield/scenarios.py`. The learner occupies `own[0]`. Missing slots park off-field. Give other robots a `Bot`, `Scripted`, `Checkpoint`, `OneOf(*controls, weights=...)` or `SelfPlay(pool=5, fallback=...)` controller. OneOf draws independently per robot and match at reset. SelfPlay draws from recent checkpoints and supplied partners in training, and uses the evaluated checkpoint in evaluation. `Point` and `Box` use normalized field coordinates. `NearBall` and `NearRobot` use metre radii. Use `angle=(lo, hi)` for a sector in ego-frame radians. Boxes and relative regions accept `min_gap` in metres from the ball and earlier robots. A robot anchor must occur earlier in own-then-opponent roster order.
 - **Metric** — add `Metric(name, fn, reduce)` to the policy. Built-in metrics and weighted episode reward sums are automatic. A missing first touch is null and excluded from its summary mean. End-reason means are fractions and the Markdown table gives counts.
-- **Policy** — add `subpolicies/<name>/__init__.py` exporting a `POLICY` instance. Supply FastSAC overrides, rewards, optional metrics, a weighted training curriculum, and separately named held-out scenarios. Stage boundaries take effect on subsequent match resets. A stage can end at `until_iteration` or when `until(metric_means)` succeeds at a log interval after `min_iterations` in the stage. Gate means include every episode completed in the interval. Stage indices only advance. Training starts at iteration zero. Set `PolicySpec.team_size` to choose the fixed observation roster (default 3, midfield 5).
+- **Policy** — add `subpolicies/<name>/__init__.py` exporting a `POLICY` instance. Supply FastSAC overrides, one reward, optional metrics, a weighted training curriculum, and separately named held-out scenarios. Stage boundaries take effect on subsequent match resets. A stage can end at `until_iteration` or when `until(metric_means)` succeeds at a log interval after `min_iterations` in the stage. Gate means include every episode completed in the interval. Stage indices only advance. Training starts at iteration zero. Set `PolicySpec.team_size` to choose the fixed observation roster (default 3, midfield 5).
 
 
 Available policies are `midfield` (advance and score), `ball_duel` (contest possession), `defense` (intercept and clear), and `positioning` (get open and receive). Each has separate training and evaluation regions.
@@ -27,7 +27,7 @@ Training saves the policy package in `policy_src/` and the effective algorithm s
 
 ## Adding a reward
 
-At each control step, `snapshot()` in `soccer_eval/isaaclab/env.py` reads the simulator into a batched `World`. A reward function returns one value per match. Positions use the ego team's field frame, with the origin at midfield and the opposing goal at +x. In the table, N is the number of matches and T is the number of robot slots per team.
+At each control step, `snapshot()` in `soccer_eval/isaaclab/env.py` reads the simulator into a batched `World`. A policy has one `Reward(terms, weights)`. `terms(world, memory)` returns a dict of raw tensors with one value per match. Keys in `weights` are reward terms, paid as raw × weight. Other keys are diagnostics, summed per episode under their own name. A weight of 0 disables a term. `memory` is a dict of per-match tensors that survives across steps. The reward function creates its entries, and the adapter zeroes a match's rows when the match resets, so zero must mean "nothing pending". Positions use the ego team's field frame, with the origin at midfield and the opposing goal at +x. In the table, N is the number of matches and T is the number of robot slots per team.
 
 | Field | Shape | Meaning |
 |---|---|---|
@@ -45,17 +45,20 @@ At each control step, `snapshot()` in `soccer_eval/isaaclab/env.py` reads the si
 | `field_length`, `field_width`, `goal_width` | [N] each | Full field and goal dimensions (m) |
 | `prev` | World or None | Pre-transition snapshot for deltas and events. Its own `prev` is None |
 
-Helpers in `soccer_eval/signals.py` calculate learner–ball distance, goal-distance potential, consecutive-position ball speed, finite-segment arrival chance and possession changes. Isaac supplies kick metadata and timeout on reward/metric transitions. Adapters without kick geometry may omit the optional fields. For example, add this to `subpolicies/<policy>/rewards.py` alongside the existing `signals` and `Reward` imports, after the `REWARDS` list:
+Helpers in `soccer_eval/signals.py` calculate learner–ball distance, goal-distance potential, consecutive-position ball speed, finite-segment arrival chance and possession changes. Isaac supplies kick metadata and timeout on reward/metric transitions. Adapters without kick geometry may omit the optional fields. For example, in `subpolicies/<policy>/rewards.py`:
 
 ```python
-def close_to_ball(world):
-    distance = signals.ego_ball_distance(world)
-    return 1 / (1 + distance)
+def terms(world, memory):
+    return {
+        "close_to_ball": 1 / (1 + signals.ego_ball_distance(world)),
+        "goal": signals.goals_for(world),
+        "kicks": world.kicked,  # Not weighted: a diagnostic.
+    }
 
-REWARDS.append(Reward("close_to_ball", close_to_ball, 0.1))
+REWARD = Reward(terms, {"close_to_ball": 0.1, "goal": 10.0})
 ```
 
-The weighted term appears automatically in `summary.md` as `reward/close_to_ball`, in the completed-episode means in `train_log.jsonl`, and in the replay.
+Weighted terms appear in `summary.md` as `reward/<name>`, in the completed-episode means in `train_log.jsonl`, and in the replay. Diagnostics appear in `summary.md` and `train_log.jsonl` under their own name. Choose diagnostic names distinct from episode metrics and `episode_length_s`. The report reserves the `reward/` and `end_reason/` prefixes. Keep enabled reward terms finite.
 
 ## Reading the replay
 

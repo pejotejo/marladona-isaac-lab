@@ -18,9 +18,9 @@ source/soccer_eval/                 # installable package (editable uv path depe
     spawn.py        # Place regions (Point, Box, NearBall, ...) + sampling
     scenario.py     # Scenario / Robot dataclasses, controller specs
     behaviors.py    # scripted robot behaviours: World -> Command (pure torch)
-    rewards.py      # Reward(name, fn, weight) + weighted terms
+    rewards.py      # Reward(terms, weights): one reward per policy
     metrics.py      # Metric(name, fn, reduce) + DEFAULT_METRICS
-    tracker.py      # EpisodeTracker: per-env accumulation of metrics + reward sums -> episode records
+    tracker.py      # EpisodeTracker: per-env accumulation of metrics, reward and diagnostic sums -> episode records
     record.py       # episode JSON writer/reader, summary.json + summary.md
     viewer.py       # episode JSON -> rerun recording (.rrd); rerun is the viewer
     serve.py        # short URL on :9877, serves the rerun web viewer gzipped + cacheable
@@ -37,7 +37,7 @@ subpolicies/                         # repo root: everything policy-specific
   common.py        # shared FastSAC defaults
   midfield/  ball_duel/  defense/  positioning/
      __init__.py   # POLICY = PolicySpec(...)
-     rewards.py    # REWARDS = [Reward(...), ...]
+     rewards.py    # REWARD = Reward(terms, WEIGHTS)
      scenarios.py  # TRAIN = Curriculum(...), EVAL = [Scenario(...), ...]
 ```
 
@@ -90,17 +90,25 @@ class World:                       # N = number of envs, T = robots per team
 
 Isaac fills the kick fields on terminal/pre-reset transitions. Their geometry matters only for rows with `kicked` true. Mirroring rotates the original learner's event geometry. Synthetic/adaptor snapshots can omit the event fields. The core provides `goal_progress(ball, field_length)`, `estimated_ball_speed(world)` and `arrival_chance(ball, target, opp_pos, opp_active, ball_speed, cfg)`. The lane model uses finite-segment geometry and active masks.
 
-Signals, rewards, metrics are all `fn(world) -> Tensor[N]` (float or bool). One function shape
-for everything; a reward can be reused as a metric and vice versa.
+Signals and metrics are `fn(world) -> Tensor[N]` (float or bool). A policy's reward is one
+function, because its terms may share state:
 
 ```python
-Reward(name: str, fn: Callable[[World], Tensor], weight: float)
+Reward(terms: Callable[[World, dict], dict[str, Tensor]], weights: dict[str, float])
 Metric(name: str, fn: Callable[[World], Tensor], reduce: "sum"|"mean"|"max"|"min"|"last"|"any",
        description: str = "")
 ```
 
+`terms(world, memory)` returns raw per-match tensors. `Reward.__call__` returns
+two dictionaries of float tensors, one for weighted terms and one for diagnostics.
+`memory` is a plain dict of per-match tensors owned by the adapter (`MatchScenarios.memory`). The
+reward creates entries lazily; a match reset zeroes its rows, so zero means "nothing pending".
+That is the only reward state. Isaac gets one reward term per weight key, all read from one
+`terms` call per step (`MatchScenarios.capture`). A zero weight produces zeros even for a nonfinite raw value. Diagnostics retain their pre-reset values and must use distinct names from metrics and `episode_length_s`. The `reward/` and `end_reason/` prefixes belong to the report.
+
 Every evaluation automatically reports, per scenario: `DEFAULT_METRICS` + each policy metric +
-each reward term's episode sum (`reward/<name>`) + episode length + end reason counts.
+each reward term's episode sum (`reward/<name>`) + each diagnostic's episode sum + episode length
++ end reason counts.
 
 Starting default metrics (extend freely): goals_for, goals_against, possession_team (fraction),
 possession_ego (fraction), ball_gains, ball_losses, ball_progress_m (ball x last − first),
@@ -145,7 +153,7 @@ and maximum speed uses metres per second. Tuple parameters are sampled per envir
 POLICY = PolicySpec(
     name="midfield",
     algorithm=FastSAC(overrides={"num_learning_iterations": 20000}),   # only fast_sac for now
-    rewards=REWARDS,
+    reward=REWARD,
     metrics=[...],                          # policy specific extras
     train=Curriculum([Stage(scenarios={open_play: 0.7, pressured: 0.3})]),  # 1 stage = no curriculum
     eval=[...],
@@ -182,7 +190,7 @@ Evaluation writes directly to a directory named for the checkpoint, seed, and ep
 wks_logs/subpolicies/<policy>/<YYYY-mm-dd_HH-MM-SS>[_tag]/
   policy_src/           # copy of the policy package
   spec.json             # policy name, seed, environment count, algorithm config, git SHA and dirty flag
-  train_log.jsonl       # 1 line / log interval: iteration, stage, reward term means, metric means
+  train_log.jsonl       # 1 line / log interval: iteration, stage, means of episode metrics, weighted rewards and diagnostics
   checkpoints/model_<iter>.pt
   eval/<checkpoint-stem>_seed<seed>_n<episodes>/
     summary.json        # {scenario: {metric: {mean, std, n}}}

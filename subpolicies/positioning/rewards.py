@@ -21,9 +21,14 @@ def received(w):
     return signals.ego_has_ball(w) & (w.prev.owner_team < 0) & carrier_last_owned(w.prev)
 
 
-REWARDS = [
-    Reward("passing_lane", lambda w: signals.passing_lane(w) * carrier_last_owned(w), 0.015),
-    Reward("spacing", spacing, 0.015),
-    Reward("receive", received, 5.0),
-    Reward("lose_ball", signals.possession_lost, -1.0),
-]
+def terms(w, memory):
+    return {
+        "passing_lane": signals.passing_lane(w) * carrier_last_owned(w),
+        "spacing": spacing(w),
+        "receive": received(w),
+        "lose_ball": signals.possession_lost(w),
+    }
+
+
+WEIGHTS = {"passing_lane": 0.015, "spacing": 0.015, "receive": 5.0, "lose_ball": -1.0}
+REWARD = Reward(terms, WEIGHTS)

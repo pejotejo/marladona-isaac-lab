@@ -31,7 +31,7 @@ def evaluate(policy, args):
     env = ScenarioEnv(policy, stages, args.episodes, args.seed, args.device, evaluated=path)
     try:
         actor = env.other_actions.actor(path)
-        weights = {r.name: r.weight for r in policy.rewards}
+        weights = dict(policy.reward.weights)
         results = []
         started = perf_counter()
         matches = env.matches
@@ -50,7 +50,7 @@ def evaluate(policy, args):
                 world = cpu_snapshot(matches.terminal)
                 terms = {name: values.cpu() for name, values in matches.terms.items()}
                 events = {name: fn(world) for name, fn in EVENTS.items()}
-                tracker.update(matches.terminal, matches.terms)
+                tracker.update(matches.terminal, matches.terms, matches.diagnostics)
                 for replay in active.values():
                     replay.append(world, terms, events)
                 finished = [k for k, ended in enumerate(done.tolist()) if ended and k in active]
