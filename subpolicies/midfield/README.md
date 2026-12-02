@@ -68,7 +68,7 @@ One run on a GB10, 1024 environments, FastSAC defaults, 30,000 iterations, `--pa
 | round3 15000 (S3) | 0 / 0 / 0 / 0 / 0 / 0 | 1.30 / 1.89 / 0.76 / −0.21 / 0.77 / 0.02 | 3.15 / 3.00 | 0.43 / 0.00 |
 | round3 30000 (S3) | 0 / 0 / 0 / 0 / 0 / 0 | 1.44 / 1.72 / 0.04 / 0.06 / 1.17 / 0.75 | 2.95 / 1.80 | 0.50 / 0.03 |
 
-1. **The new reward learns the one-opponent case.** Gates passed at iterations 500, 1,300 and 2,400 (previously S1 only ended at its cap). Checkpoint 2000 scores 0.85 per episode against the full-speed chaser, more than twice the previous best.
+1. **The new reward learns the one-opponent case.** Gates passed at iterations 500, 1,300 and 2,400 (round1 hit the S1 cap; round2 needed about 4,500 iterations for S1). Checkpoint 2000 scores 0.85 per episode against the full-speed chaser, more than twice the previous best.
 2. **Forgetting is unchanged.** S3 (teammates) never scores in training (0–3 % of episodes) and by 15,000 empty-field and one-opponent scoring is gone. Ball progress stays positive with teammates, unlike round2.
 3. **Crowded kicks are cheap to judge but rarely good.** With 5 opponents p is about 0.05, so a kick pays about c_loss. The policy kicks less over training (0,5: 3.75 → 1.8 per episode) instead of finding safe lanes. Interceptions stay at 1–2 per episode.
 4. **Situation is negative in every lineup** (−0.7 to −2.7 per episode). It telescopes, so this is S(end) − S(start): episodes start with the learner near the ball and end with it farther away.
