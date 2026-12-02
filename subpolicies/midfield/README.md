@@ -64,3 +64,37 @@ uv run python -m subpolicies.midfield.reward_checks
 ```
 
 Round 2 starts a fresh learner and curriculum. Round 1 checkpoints become available to partners at the first self-play draw in S1. Both training commands accept `--num_envs` and `--iterations`. Choose a device present on the host. A partner file must use the same actor observation and action shapes.
+
+On ARM hosts (DGX Spark / GB10) Isaac Sim needs `export LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1`, and `psutil` builds from source (install `gcc python3-dev`).
+
+## Findings (2026-12-02)
+
+Three runs on one GB10, 1024 environments, FastSAC defaults, about 8 iterations/s. Evaluation: 20 episodes per held-out lineup, 30 s, full-speed chaser. Lineups are (teammates, opponents).
+
+| Run | Checkpoint | Goals for: 0,0 / 0,1 / 0,3 / 0,5 / 2,3 / 4,5 | Goals against, mean of the five lineups with opponents |
+|---|---|---|---|
+| round1 (18 s episodes, chaser 0.35 m/s) | 20000 | 0 / 0 / 0 / 0 / 0 / 0 | 0.16 |
+| round1b (30 s, chaser 0.15–0.35 m/s in training) | 2000 (end of S0) | **1.00** / 0 / 0 / 0 / 0 / 0 | 0.12 |
+| round1b | 12000 (end of S1) | 0.20 / 0.10 / 0 / 0.10 / 0 / 0 | 0.15 |
+| round1b | 30000 | 0 / 0 / 0 / 0 / 0 / 0 | 0.11 |
+| round2 (`--partners` round1b) | 4000 (end of S1) | 0.20 / **0.35** / 0 / 0 / 0 / 0 | 0.13 |
+| round2 | 30000 | 0.20 / 0 / 0 / 0 / 0 / 0 | 0.08 |
+
+What we learned:
+
+1. **The empty field is easy.** S0 passes its gate in 1,000–1,600 iterations, and the S0 checkpoint scores in every held-out empty-field episode.
+2. **18 s episodes were too short.** Robots walk at most 0.35 m/s forward and 0.25 m/s sideways. Dribbling from the own half takes most of 18 s, so round1 was rerun as round1b with 30 s episodes.
+3. **One full-speed chaser is hard.** The scripted chaser walks onto the ball and pins it, often against the sideline. It is as fast as the learner. In round1 and round1b the learner never reached the 0.4 goal gate. S1 and S2 ended at their iteration caps.
+4. **Round-1 partners make S1 learnable.** In round2 most S1 opponents are weak round-1 checkpoints. It passed the S1 gate at about iteration 4,500, and its S1 checkpoint is the only one that scores against the full-speed chaser (0.35 goals per episode).
+5. **The curriculum forgets.** Each stage drops the earlier scenarios, so skill decays: empty-field goals fall from 1.00 to 0.20 to 0. **Next change:** keep earlier scenarios in later stages with a small weight (rehearsal).
+6. **Against 3–5 opponents nobody scores.** The learner rarely has the ball (possession_ego 0.02–0.10) and loses about 1–2 kicks per episode to interceptions. Round2's final checkpoint still moves the ball forward (+0.5 to +1.2 m per episode, where round1b went backwards) and kicks out less, so the team stages teach something, but not scoring. Unsolved crowded lineups may also need more iterations.
+7. **Not tested in a run:**
+   - `c_loss = −2` and the pass expectation were not tuned.
+   - γ = 0.97 looks only about 2.7 s ahead, which may be too short for build-up play.
+   - Circling, ping-pong and out-of-bounds kicks were not observed as dominant behaviours. Ball-out rate was 0–0.8 per episode, highest with 5 opponents.
+
+Suggested next steps, in order:
+- rehearsal of earlier stages
+- keep weak partner checkpoints in S1 (round-2 style) and slower chasers in the pool
+- a longer budget for the crowded stages
+- then tune `c_loss` and γ
