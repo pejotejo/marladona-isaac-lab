@@ -13,9 +13,8 @@ class MidfieldConfig:
     w_progress: float = 1.0
     w_situation: float = 1.0
     w_pass: float = 1.0
-    # Pass value and situation scale, in metres.
+    # Pass value, in metres.
     c_loss: float = -2.0  # Value of a lost ball, in metres of progress.
-    situation_cap: float = 3.0  # Ball distances count up to this many metres.
     # Arrival chance p: how far an opponent can reach while the ball travels.
     sigma0: float = 0.12
     width_k: float = 1.0
@@ -36,7 +35,7 @@ def terms(w, memory, cfg=CONFIG):
         "goal": goal(w),
         "conceded": conceded(w),
         "progress": progress(w),
-        "situation": situation(w, cfg),
+        "situation": situation(w),
         "pass": payout,
         **diagnostics,
     }
@@ -69,27 +68,35 @@ def progress(w):
     return signals.goal_progress(w.ball_pos, w.field_length) - signals.goal_progress(before, w.field_length)
 
 
-def situation(w, cfg):
-    """S(now) - S(before), S = (ball to nearest active opponent) - (ball to nearest active own player),
-    each distance capped at situation_cap. With no previous snapshot, the term is zero."""
+def situation(w):
+    """What our side changed in S = (ball to nearest active opponent) - (ball to nearest active own player):
+    S(ball_used, opponents before, ours now) - S(ball before, opponents before, ours before).
+    Opponents stay where they were, so their movement earns nothing. "Ours" is every active own player,
+    teammates included. ball_used is the ball now, or the ball before when an opponent owned it on either
+    step. A contested touch does not establish ownership. While the ball is loose or ours on both
+    steps, dribbling at constant distance contributes zero to the own-player part. Each side's
+    distance change is zero if either distance has no active player to measure.
+    With no previous snapshot, the term is zero."""
+    prev = w.prev if w.prev is not None else w
+    opponent_ball = (w.owner_team == 1) | (prev.owner_team == 1)
+    ball = torch.where(opponent_ball[:, None], prev.ball_pos, w.ball_pos)
 
-    def nearest(ball, pose, active):
-        if pose.shape[1] == 0:  # Empty roster: as far as the cap.
-            return torch.full_like(ball[:, 0], cfg.situation_cap)
+    def nearest(ball, pose, active):  # inf when nobody on that side is active.
         distance = (pose[..., :2] - ball[:, None]).norm(dim=-1).masked_fill(~active, torch.inf)
-        return distance.amin(dim=1).clamp(max=cfg.situation_cap)
+        return distance.amin(dim=1) if pose.shape[1] else torch.full_like(ball[:, 0], torch.inf)
 
-    def advantage(world):
-        opponent = nearest(world.ball_pos, world.opp_pose, world.opp_active)
-        own = nearest(world.ball_pos, world.own_pose, world.own_active)
-        return opponent - own
-
-    return advantage(w) - advantage(w.prev if w.prev is not None else w)
+    opponent = (nearest(ball, prev.opp_pose, prev.opp_active)
+                - nearest(prev.ball_pos, prev.opp_pose, prev.opp_active))
+    own = nearest(ball, w.own_pose, w.own_active) - nearest(prev.ball_pos, prev.own_pose, prev.own_active)
+    return torch.where(opponent.isfinite(), opponent, 0) - torch.where(own.isfinite(), own, 0)
 
 
 def pass_reward(w, memory, cfg):
-    """The value of a learner kick, paid when it resolves:
-    p * (min(P(target), P(end)) - P(start)) + (1 - p) * c_loss. A ball that goes out pays c_loss.
+    """The value of a learner kick, paid once when it resolves, by its outcome:
+    arrived (near target, teammate owns, rest, goal): gain = min(P(target), P(end)) - P(start);
+    intercepted or out: c_loss;
+    replaced by a new learner kick or timeout (outcome unknown): p * gain + (1 - p) * c_loss.
+    p is the arrival chance estimated from lane geometry at the kick.
     Returns (payout, diagnostics)."""
     no = torch.zeros_like(w.t, dtype=torch.bool)
     if "pending" not in memory:  # The pass in flight: p, P(start), aim = P(target), target.
@@ -100,9 +107,10 @@ def pass_reward(w, memory, cfg):
     def P(xy):
         return signals.goal_progress(xy, w.field_length)
 
-    def value(p, start, aim, end):
-        # The gain counts up to the target but no further than the ball got.
-        return p * (torch.minimum(aim, end) - start) + (1 - p) * cfg.c_loss
+    def value(p, start, aim, end, lost, arrived):
+        gain = torch.minimum(aim, end) - start  # Up to the target but no further than the ball got.
+        expected = p * gain + (1 - p) * cfg.c_loss  # Outcome unknown.
+        return torch.where(lost, cfg.c_loss, torch.where(arrived, gain, expected))
 
     prev = w.prev if w.prev is not None else w
     kicked = w.kicked if w.kicked is not None else no
@@ -122,8 +130,9 @@ def pass_reward(w, memory, cfg):
     ended = pending & (out | intercepted | arrived | kicked | timeout)
     seen = ended & ~kicked
     end = P(torch.where(kicked[:, None], origin, w.ball_pos))
-    earned = value(memory["p"], memory["start"], memory["aim"], end)
-    payout = torch.where(ended, torch.where(seen & out, cfg.c_loss, earned), 0)
+    lost, reached = seen & (out | intercepted), seen & arrived
+    earned = value(memory["p"], memory["start"], memory["aim"], end, lost, reached)
+    payout = torch.where(ended, earned, 0)
 
     p = torch.zeros_like(w.t)
     settled = started = no
@@ -133,8 +142,8 @@ def pass_reward(w, memory, cfg):
         p = signals.arrival_chance(origin, w.kick_target, opponents, w.opp_active, speed, cfg)
         start, aim = P(origin), P(w.kick_target)
         settled = kicked & (out | goal_scored | timeout)
-        immediate_value = value(p, start, aim, P(w.ball_pos))
-        payout = payout + torch.where(settled, torch.where(out, cfg.c_loss, immediate_value), 0)
+        immediate_value = value(p, start, aim, P(w.ball_pos), out, goal_scored)
+        payout = payout + torch.where(settled, immediate_value, 0)
 
         started = kicked & ~settled
         memory["p"] = torch.where(started, p, memory["p"])

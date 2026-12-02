@@ -38,13 +38,14 @@ def match(name, mates, opponents, held_out=False):
 
 
 # Advance once the policy scores often enough; the iteration caps keep a hard stage from eating the budget.
+# Training stays at most 3v3; evaluation goes up to 5v5 (team_size 5 keeps one observation shape).
 TRAIN = Curriculum([
     Stage({match("empty", 0, 0): 1}, until=lambda m: m["goals_for"] >= 0.7, min_iterations=500,
           until_iteration=5000),
     Stage({match("single", 0, 1): 1}, until=lambda m: m["goals_for"] >= 0.4, min_iterations=500,
           until_iteration=12000),
-    Stage({match(f"pressure_{n}", 0, n): 1 for n in range(1, 6)},
+    Stage({match(f"pressure_{n}", 0, n): 1 for n in range(1, 4)},
           until=lambda m: m["goals_for"] >= 0.3, min_iterations=500, until_iteration=18000),
-    Stage({match(f"team_{m}_{n}", m, n): 1 for m in range(1, 5) for n in range(1, 6)}),
+    Stage({match(f"team_{m}_{n}", m, n): 1 for m in range(1, 3) for n in range(1, 4)}),
 ])
 EVAL = [match(f"eval_{m}_{n}", m, n, True) for m, n in ((0, 0), (0, 1), (0, 3), (0, 5), (2, 3), (4, 5))]

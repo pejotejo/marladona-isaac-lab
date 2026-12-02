@@ -15,14 +15,22 @@ r = 10 × goal + 10 × conceded + 1 × progress + 1 × situation + 1 × pass
 | goal | 1 when we score |
 | conceded | −1 when the opponent scores |
 | progress | P(ball now) − P(ball before). P is minus the distance from the ball to the opponent goal centre. It telescopes: forward and back nets 0. |
-| situation | S(now) − S(before). S = (ball to nearest active opponent) − (ball to nearest active own player, learner included), each capped at `situation_cap` = 3 m. An unchanged situation earns 0. |
+| situation | What our side changed in S = (ball to nearest active opponent) − (ball to nearest active own player, teammates included): S(ball used, opponents before, own players now) − S(ball before, opponents before, own players before). |
 | pass | The value of a learner kick, paid when the kick resolves |
 
-At the kick, the reward records the target, P(origin), P(target) and the probability p. At resolution it pays `p × (min(P(target), P(ball end)) − P(origin)) + (1 − p) × c_loss`, except that a ball exit pays c_loss = −2. A weak kick aimed at goal can earn credit only for the progress the ball makes. The probability p is the chance that every active opponent misses the segment from the ball to the target. Each opponent's stop chance is a Gaussian in its distance to the segment, with width sigma0 + width_k × opp_max_speed × travel time (0.12 m, 1, 0.35 m/s). Travel time is the distance along the segment divided by the ball speed from consecutive positions, at least 0.10 m/s. Opponent velocity and facing are ignored.
+Situation measures opponent distances from their previous positions. If an opponent owned the ball on either step, both terms use the previous ball position. A contested touch does not establish ownership. With a stationary ball, moving our nearest player closer earns reward, moving away costs reward, and turning in place earns 0. While the ball is loose or ours on both steps, dribbling at a constant distance contributes 0 to the own-player part. The opponent part measures how far our ball movement took it toward or away from the previous opponents. Distances are uncapped. If either own snapshot has no active player, the own-player part contributes 0. If the previous snapshot has no active opponent, the opponent part contributes 0.
 
-The kick waits in `memory`. It resolves on the first later step when the ball is within 0.16 m of the target, a teammate or an opponent owns it, it rests (below 0.04 m/s), it goes out, a goal falls, the learner kicks again, or the match times out. If a new kick resolves an earlier pass, the earlier pass ends at the new kick’s origin. Any subsequent ball exit belongs to the new kick. A kick on a step that ends the match (out, goal, timeout) resolves on that step, since there is no later one. A match reset clears memory.
+At the kick, the reward records the target, P(origin), P(target) and the probability p (logged as `p_at_kick`). The kick is paid once, when it resolves, by its outcome. With gain = min(P(target), P(ball end)) − P(origin):
 
-Progress also pays the ball's real movement during a pass. A forward pass that arrives earns its realized progress plus its expected progress.
+- arrived (near target, teammate owns, rest, goal): gain
+- intercepted or out: c_loss = −2
+- replaced by a new learner kick or timeout (outcome unknown): `p × gain + (1 − p) × c_loss`
+
+Over outcomes this pays the expected value `p × gain + (1 − p) × c_loss` when p is the true arrival chance; p itself is used only when the outcome is unknown. A weak kick aimed at goal earns only the progress the ball makes. The probability p is the chance that every active opponent misses the segment from the ball to the target. Each opponent's stop chance is a Gaussian in its distance to the segment, with width sigma0 + width_k × opp_max_speed × travel time (0.12 m, 1, 0.35 m/s). Travel time is the distance along the segment divided by the ball speed from consecutive positions, at least 0.10 m/s. Opponent velocity and facing are ignored.
+
+The kick waits in `memory`. It resolves on the first later step when the ball is within 0.16 m of the target, a teammate or an opponent owns it, it rests (below 0.04 m/s), it goes out, a goal falls, the learner kicks again, or the match times out. If a new kick resolves an earlier pass, the earlier pass ends at the new kick’s origin. Any subsequent ball exit belongs to the new kick. A kick on a step that ends the match resolves on that step, since there is no later one: out pays c_loss, goal pays gain, timeout pays the expected value. A match reset clears memory.
+
+Progress also pays the ball's real movement during a pass. On arrival, the pass term also credits that progress up to the target’s value. If the ball goes beyond the target, only the progress term credits the extra gain.
 
 Diagnostics, summed per episode: `kicks`, `passes_arrived` (near target, teammate, rest or goal), `passes_intercepted`, `passes_out` and `p_at_kick`. Replacement and timeout alone do not count as arrivals. Mean p per kick is `p_at_kick / kicks` when kicks is positive.
 
@@ -34,8 +42,10 @@ Each match lasts up to 30 s and ends on a goal or ball exit. Training samples th
 |---|---|---|---|---|
 | S0 | 0 | 0 | ≥ 0.7 | 5,000 |
 | S1 | 0 | 1 | ≥ 0.4 | 12,000 |
-| S2 | 0 | 1–5, counts equally likely | ≥ 0.3 | 18,000 |
-| S3 | 1–4 | 1–5, all 20 roster pairs equally likely | Final | — |
+| S2 | 0 | 1–3, counts equally likely | ≥ 0.3 | 18,000 |
+| S3 | 1–2 | 1–3, all 6 roster pairs equally likely | Final | — |
+
+Training stays at most 3v3. Evaluation still goes up to 5v5 (teammates, opponents): 0,0 / 0,1 / 0,3 / 0,5 / 2,3 / 4,5.
 
 Opponents independently sample chase (training speed uniform in 0.15–0.35 m/s; robots walk at most 0.35 m/s, so a full-speed chaser is as fast as the learner), wander, simulator player bot or self-play with equal probability per episode. Teammates sample self-play (85%) or wander (15%). Wander follows seeded waypoints and chases a nearby ball. Self-play samples the five latest checkpoints of this run, of each partner run directory, and every partner file given directly. It refreshes current-run and partner directories on reset draws at most every 250 steps. It falls back to chase until a checkpoint exists. FastSAC saves every 1,000 iterations and at the end of training.
 
@@ -59,7 +69,7 @@ On ARM hosts (DGX Spark / GB10) Isaac Sim needs `export LD_PRELOAD=/lib/aarch64-
 
 ## Findings: round3, five-term reward (2026-12-02)
 
-One run on a GB10, 1024 environments, FastSAC defaults, 30,000 iterations, `--partners` round2. Evaluation as below: 20 episodes per held-out lineup (teammates, opponents), 30 s, full-speed chaser. p is the mean arrival chance per kick (`p_at_kick / kicks`).
+Round3 used the earlier capped situation reward, probability-weighted pass payouts and training lineups up to 5v5. One run on a GB10, 1024 environments, FastSAC defaults, 30,000 iterations, `--partners` round2. Evaluation as below: 20 episodes per held-out lineup (teammates, opponents), 30 s, full-speed chaser. p is the mean arrival chance per kick (`p_at_kick / kicks`).
 
 | Checkpoint | Goals for: 0,0 / 0,1 / 0,3 / 0,5 / 2,3 / 4,5 | Ball progress m (same lineups) | Kicks per episode, 0,1 / 0,5 | p per kick, 0,1 / 0,5 |
 |---|---|---|---|---|
