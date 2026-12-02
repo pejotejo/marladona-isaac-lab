@@ -13,10 +13,13 @@ from soccer_eval.scenario import (
 )
 from soccer_eval.spawn import Box, NearBall
 
+# Robots walk at most 0.35 m/s. A full-speed chaser is as fast as the learner, so training
+# also meets slower ones; evaluation always uses the full-speed chaser.
 GREEDY = Scripted(chase, speed=0.35)
+TRAIN_GREEDY = Scripted(chase, speed=(0.15, 0.35))
 WANDER = Scripted(wander, seed=(0, 100000), speed=(0.16, 0.32))
-SELF = SelfPlay(pool=5, fallback=GREEDY)
-OPPONENT = OneOf(GREEDY, WANDER, Bot("player"), SELF)
+SELF = SelfPlay(pool=5, fallback=TRAIN_GREEDY)
+OPPONENT = OneOf(TRAIN_GREEDY, WANDER, Bot("player"), SELF)
 TEAMMATE = OneOf(SELF, WANDER, weights=(0.85, 0.15))
 
 TRAIN_BALL = Box((-0.86, 0.16), (-0.78, 0.78))
@@ -31,17 +34,17 @@ def match(name, mates, opponents, held_out=False):
     own += [Robot(spot, control=SELF if held_out else TEAMMATE) for _ in range(mates)]
     fixed = (GREEDY, Scripted(wander, seed=37), Bot("player"))
     opp = [Robot(spot, control=fixed[i % len(fixed)] if held_out else OPPONENT) for i in range(opponents)]
-    return Scenario(name, EVAL_BALL if held_out else TRAIN_BALL, own, opp, duration_s=18.0)
+    return Scenario(name, EVAL_BALL if held_out else TRAIN_BALL, own, opp, duration_s=30.0)  # 18 s was too short to cross the field at 0.35 m/s
 
 
 # Advance once the policy scores often enough; the iteration caps keep a hard stage from eating the budget.
 TRAIN = Curriculum([
     Stage({match("empty", 0, 0): 1}, until=lambda m: m["goals_for"] >= 0.7, min_iterations=500,
-          until_iteration=4000),
+          until_iteration=5000),
     Stage({match("single", 0, 1): 1}, until=lambda m: m["goals_for"] >= 0.4, min_iterations=500,
-          until_iteration=8000),
+          until_iteration=12000),
     Stage({match(f"pressure_{n}", 0, n): 1 for n in range(1, 6)},
-          until=lambda m: m["goals_for"] >= 0.3, min_iterations=500, until_iteration=12000),
+          until=lambda m: m["goals_for"] >= 0.3, min_iterations=500, until_iteration=18000),
     Stage({match(f"team_{m}_{n}", m, n): 1 for m in range(1, 5) for n in range(1, 6)}),
 ])
 EVAL = [match(f"eval_{m}_{n}", m, n, True) for m, n in ((0, 0), (0, 1), (0, 3), (0, 5), (2, 3), (4, 5))]

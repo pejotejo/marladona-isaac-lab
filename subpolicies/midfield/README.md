@@ -37,16 +37,16 @@ Evaluation counts kicks, arrived/intercepted/out resolutions and ball exits. `me
 
 ## Curriculum
 
-Each match lasts up to 18 s and ends on a goal or ball exit. Training samples the ball across the own half and midfield, the learner nearby with random yaw, and additional robots over broad, separated spawn regions. Every 100 iterations the gate uses mean goals scored per completed episode over the whole interval. Each gated stage lasts at least 500 iterations. The iteration caps keep a stage the policy cannot pass from using the whole 20,000-iteration budget. The next reset uses the new stage.
+Each match lasts up to 30 s and ends on a goal or ball exit. Training samples the ball across the own half and midfield, the learner nearby with random yaw, and additional robots over broad, separated spawn regions. Every 100 iterations the gate uses mean goals scored per completed episode over the whole interval. Each gated stage lasts at least 500 iterations. The iteration caps keep a stage the policy cannot pass from using the whole 30,000-iteration budget. The next reset uses the new stage.
 
 | Stage | Teammates | Opponents | Advance at goals per episode | Or at iteration |
 |---|---|---|---|---|
-| S0 | 0 | 0 | ≥ 0.7 | 4,000 |
-| S1 | 0 | 1 | ≥ 0.4 | 8,000 |
-| S2 | 0 | 1–5, counts equally likely | ≥ 0.3 | 12,000 |
+| S0 | 0 | 0 | ≥ 0.7 | 5,000 |
+| S1 | 0 | 1 | ≥ 0.4 | 12,000 |
+| S2 | 0 | 1–5, counts equally likely | ≥ 0.3 | 18,000 |
 | S3 | 1–4 | 1–5, all 20 roster pairs equally likely | Final | — |
 
-Opponents independently sample chase, wander, simulator player bot or self-play with equal probability per episode. Teammates sample self-play (85%) or wander (15%). Wander follows seeded waypoints and chases a nearby ball. Self-play samples the five latest checkpoints of this run, of each partner run directory, and every partner file given directly. It refreshes current-run and partner directories on reset draws at most every 250 steps. It falls back to chase until a checkpoint exists. FastSAC saves every 1,000 iterations and at the end of training.
+Opponents independently sample chase (training speed uniform in 0.15–0.35 m/s; robots walk at most 0.35 m/s, so a full-speed chaser is as fast as the learner), wander, simulator player bot or self-play with equal probability per episode. Teammates sample self-play (85%) or wander (15%). Wander follows seeded waypoints and chases a nearby ball. Self-play samples the five latest checkpoints of this run, of each partner run directory, and every partner file given directly. It refreshes current-run and partner directories on reset draws at most every 250 steps. It falls back to chase until a checkpoint exists. FastSAC saves every 1,000 iterations and at the end of training.
 
 Held-out matches use a wide starting region and a learner facing the ball. The six (teammates, opponents) rosters are (0,0), (0,1), (0,3), (0,5), (2,3) and (4,5). Opponent slots cycle through chase, fixed-seed wander and the player bot. Self-play teammates run the evaluated checkpoint deterministically.
 
