@@ -67,6 +67,23 @@ Round 2 starts a fresh learner and curriculum. Round 1 checkpoints become availa
 
 On ARM hosts (DGX Spark / GB10) Isaac Sim needs `export LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1`, and `psutil` builds from source (install `gcc python3-dev`).
 
+## Findings: round4, counterfactual situation and outcome-paid passes (2026-12-03)
+
+One run, 30,000 iterations, training at most 3v3. Teammates and opponents sample older policies: round3 checkpoints 2000/5000/10000/20000/30000, round2 4000/30000, round1b 2000, plus this run's five newest checkpoints. Gates passed at iterations 1,300, 2,500 and 3,200. Evaluation as before: 20 episodes per held-out lineup (teammates, opponents) up to 4,5, 30 s, full-speed chaser.
+
+| Checkpoint | Goals for: 0,0 / 0,1 / 0,3 / 0,5 / 2,3 / 4,5 | Goals against, mean of lineups with opponents | Ball progress m |
+|---|---|---|---|
+| round3 2000 (previous best) | 0.80 / 0.85 / 0 / 0 / 0.05 / 0 | 0.10 | 3.69 / 3.65 / 0.77 / −0.03 / 1.30 / 1.07 |
+| round4 3000 (S2) | **1.00** / 0.80 / 0 / 0 / 0 / 0 | 0.09 | 3.76 / 3.09 / 0.48 / −0.17 / 1.17 / 1.32 |
+| round4 15000 | 0.25 / 0.05 / 0.05 / 0 / 0 / 0 | 0.09 | 3.55 / 3.21 / 1.31 / 1.10 / 1.20 / 0.96 |
+| round4 30000 | 0.35 / 0.30 / 0.10 / 0 / 0.10 / 0.05 | **0.01** | 3.48 / 3.27 / 1.38 / 1.49 / **2.17 / 2.09** |
+
+1. **Less forgetting.** The final checkpoint still scores on the empty field and against one opponent, and it scores in four of six lineups. Round3's final checkpoint scored nowhere. In training, S3 (up to 3v3) reached 0.22 goals per episode, against 0.01 for round3.
+2. **Crowded fields improved.** The final checkpoint moves the ball 1.4–2.2 m forward against 3–5 opponents (round3: −0.03 to 1.3 m) and concedes almost nothing (0.01 per episode).
+3. **Situation is now positive with opponents** (+1 to +2.5 per episode; about −0.4 on the empty field). The own part telescopes, so this comes from the opponent part: the ball moving away from where opponents stood. Check in replays whether this is real escaping or a systematic bias, for example from opponents walking toward the ball.
+4. **The pass term is still negative with 3+ opponents** (−1.5 to −4.3 per episode). Interceptions stay at 0.6–1.6 per episode and balls out at 0.3–0.5.
+5. Peak scoring is still in the early S2 checkpoint (3000), not at the end.
+
 ## Findings: round3, five-term reward (2026-12-02)
 
 Round3 used the earlier capped situation reward, probability-weighted pass payouts and training lineups up to 5v5. One run on a GB10, 1024 environments, FastSAC defaults, 30,000 iterations, `--partners` round2. Evaluation as below: 20 episodes per held-out lineup (teammates, opponents), 30 s, full-speed chaser. p is the mean arrival chance per kick (`p_at_kick / kicks`).
