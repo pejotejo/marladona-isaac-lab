@@ -74,7 +74,7 @@ Three runs on one GB10, 1024 environments, FastSAC defaults, about 8 iterations/
 | Run | Checkpoint | Goals for: 0,0 / 0,1 / 0,3 / 0,5 / 2,3 / 4,5 | Goals against, mean of the five lineups with opponents |
 |---|---|---|---|
 | round1 (18 s episodes, chaser 0.35 m/s) | 20000 | 0 / 0 / 0 / 0 / 0 / 0 | 0.16 |
-| round1b (30 s, chaser 0.15–0.35 m/s in training) | 2000 (end of S0) | **1.00** / 0 / 0 / 0 / 0 / 0 | 0.12 |
+| round1b (30 s, chaser 0.15–0.35 m/s in training) | 2000 (end of S0) | **1.00** / 0 / 0 / 0 / 0 / 0 | 0.10 |
 | round1b | 12000 (end of S1) | 0.20 / 0.10 / 0 / 0.10 / 0 / 0 | 0.15 |
 | round1b | 30000 | 0 / 0 / 0 / 0 / 0 / 0 | 0.11 |
 | round2 (`--partners` round1b) | 4000 (end of S1) | 0.20 / **0.35** / 0 / 0 / 0 / 0 | 0.13 |
