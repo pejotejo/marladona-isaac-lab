@@ -17,7 +17,7 @@ INSTALL_REQUIRES = [
     # NOTE: Add dependencies
     "psutil",
     "pyqtgraph==0.13.7",
-    "PyQt5==5.15.11",
+    "PyQt5==5.15.11; platform_machine == 'x86_64'",  # no aarch64 wheels; only scripts/traj_analyser.py needs it
 ]
 
 # Installation operation
