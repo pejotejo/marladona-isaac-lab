@@ -216,7 +216,9 @@ def expand(dirs: list[Path]) -> list[Path]:
 def show(dirs: list[Path]):
     """Serve the replay in rerun's web viewer (headless; reachable from other machines, e.g. via Tailscale)."""
     eval_dirs = expand(dirs)
-    out = dirs[0] / "replay.rrd" if len(eval_dirs) > 1 else eval_dirs[0] / "replay.rrd"
+    # Several evaluations merge into their common folder, never into one evaluation's own replay.
+    folder = Path(os.path.commonpath([d.resolve() for d in eval_dirs])) if len(eval_dirs) > 1 else eval_dirs[0]
+    out = folder / "replay.rrd"
     replay = build(eval_dirs, out)
     host = os.environ.get("SOCCER_EVAL_HOST") or tailscale_name() or socket.gethostname()
     serve(replay, host)
