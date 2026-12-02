@@ -4,7 +4,7 @@ The learner attacks +x. Positions and distances are field-centred metres. Every 
 
 ## What earns reward
 
-`rewards.py` defines one function, `terms(world, memory)`, built from small pure functions. All weights and constants live in `MidfieldConfig`.
+In `rewards.py`, `terms(world, memory)` lists each reward term on its own line. The functions below compute those terms, with `pass_reward` also returning kick diagnostics. `MidfieldConfig` holds the weights and tuning constants.
 
 ```text
 r = 10 × goal + 10 × conceded + 1 × progress + 1 × situation + 1 × pass
