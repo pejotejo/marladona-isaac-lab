@@ -20,9 +20,8 @@ class MidfieldConfig:
     width_k: float = 1.0
     opp_max_speed: float = 0.35
     min_ball_speed: float = 0.10
-    # When a pass in flight counts as arrived.
+    # A ball slower than this has stopped, which ends the tracked kick.
     rest_speed: float = 0.04
-    arrive_radius: float = 0.16
 
 
 CONFIG = MidfieldConfig()
@@ -69,32 +68,28 @@ def progress(w):
 
 
 def situation(w):
-    """Our nearest active player's distance to the ball now, measured from our previous positions
-    minus measured from our current positions. Every own player counts, teammates included.
-    Approaching the ball earns, staying at the same distance earns zero. Zero when no own player is
-    active or there is no previous snapshot."""
+    """The learner's distance to the ball now, measured from its previous position minus measured
+    from its current position. Approaching the ball earns, staying at the same distance earns zero.
+    Teammates earn the learner nothing. Zero when the learner is inactive or there is no previous snapshot."""
     prev = w.prev if w.prev is not None else w
-
-    def nearest(pose, active):  # inf when nobody is active.
-        distance = (pose[..., :2] - w.ball_pos[:, None]).norm(dim=-1).masked_fill(~active, torch.inf)
-        return distance.amin(dim=1) if pose.shape[1] else torch.full_like(w.t, torch.inf)
-
-    closer = nearest(prev.own_pose, prev.own_active) - nearest(w.own_pose, w.own_active)
-    return torch.where(closer.isfinite(), closer, 0)
+    before = (prev.own_pose[:, 0, :2] - w.ball_pos).norm(dim=-1)
+    now = (w.own_pose[:, 0, :2] - w.ball_pos).norm(dim=-1)
+    return torch.where(prev.own_active[:, 0] & w.own_active[:, 0], before - now, 0)
 
 
 def pass_reward(w, memory, cfg):
     """Settles each learner kick once, on top of the progress term, which pays the ball's movement
     as it happens. credited = P(ball now) - P(kick origin) is the progress already paid for it.
-    kept (near target, teammate owns, ball at rest, goal, or a new learner kick): 0;
-    lost (intercepted or out, also on the kick step): c_loss - credited, so both terms sum to c_loss;
+    The kick is tracked while the ball rolls, until the next touch, a stop, out, a goal or timeout:
+    kept (a teammate owns it, the learner owns it again after it left, it rests, a goal, or a new learner kick): 0;
+    lost (an opponent owns it, also on the kick step, or out): c_loss - credited, so both terms sum to c_loss;
     timeout: p * credited + (1 - p) * c_loss - credited.
     p is the lane-clearance chance over all active opponents, saved when the robot strikes the ball.
     Returns (payout, diagnostics)."""
     no = torch.zeros_like(w.t, dtype=torch.bool)
-    if "pending" not in memory:  # The kick in flight: p, P(origin), target.
+    if "pending" not in memory:  # The kick in flight: p, P(origin), and whether the ball has left the learner.
         zeros = torch.zeros_like(w.t)
-        memory.update(pending=no.clone(), p=zeros, start=zeros.clone(), target=torch.zeros_like(w.ball_pos))
+        memory.update(pending=no.clone(), p=zeros, start=zeros.clone(), left=no.clone())
 
     def P(xy):
         return signals.goal_progress(xy, w.field_length)
@@ -115,10 +110,10 @@ def pass_reward(w, memory, cfg):
 
     # Settle the tracked kick. A new learner kick closes it at the new origin: we kept the ball.
     pending = memory["pending"]
-    near = (w.ball_pos - memory["target"]).norm(dim=-1) <= cfg.arrive_radius
+    learner = (w.owner_team == 0) & (w.owner_robot == 0)
     teammate = (w.owner_team == 0) & (w.owner_robot != 0)
     rest = signals.estimated_ball_speed(w) < cfg.rest_speed
-    arrived = ~lost & (near | teammate | rest | goal_scored)
+    arrived = ~lost & (teammate | memory["left"] & learner | rest | goal_scored)
     closed = pending & (kicked | lost | arrived | timeout)
     seen = closed & ~kicked
     paid = seen & (lost | timeout & ~arrived)
@@ -138,14 +133,14 @@ def pass_reward(w, memory, cfg):
         started = kicked & ~goal_scored & ~settled_now
         memory["p"] = torch.where(started, p, memory["p"])
         memory["start"] = torch.where(started, start, memory["start"])
-        memory["target"] = torch.where(started[:, None], w.kick_target, memory["target"])
     elif w.kicked is not None and kicked.any():
         raise ValueError("A learner kick requires a target")
     memory["pending"] = started | (pending & ~closed)
+    memory["left"] = torch.where(started, ~learner, memory["left"] | ~learner)
 
     return payout, {
         "kicks": kicked,
-        "passes_arrived": (seen & arrived) | (kicked & goal_scored),
+        "passes_kept": (seen & arrived) | (kicked & goal_scored),
         "passes_intercepted": (seen & intercepted) | (kicked & intercepted),
         "passes_out": (seen & out) | (kicked & out),
         "intercepted_on_kick": kicked & intercepted,

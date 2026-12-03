@@ -2,6 +2,8 @@
 
 The learner attacks +x. Positions and distances are field-centred metres. Every run uses field level (3, 3) and five physical slots per team. Missing robots park off-field and have false active masks. Actors see the same observation shape throughout both rounds.
 
+Robot centres may walk up to 25 cm past the painted lines. At that limit, outward walking commands are dropped, while movement along the line or back in stays. This applies to policy and automatic kick movement alike (`FIELD_MARGIN` in `soccer_eval/isaaclab/env.py`).
+
 ## What earns reward
 
 In `rewards.py`, `terms(world, memory)` lists each reward term on its own line. The functions below compute those terms, with `pass_reward` also returning kick diagnostics. `MidfieldConfig` holds the weights and tuning constants.
@@ -15,14 +17,16 @@ r = 10 × goal + 10 × conceded + 1 × progress + 1 × situation + 1 × pass
 | goal | 1 when we score |
 | conceded | −1 when the opponent scores |
 | progress | P(ball now) − P(ball before). P is minus the distance from the ball to the opponent goal centre. It telescopes: forward and back nets 0. |
-| situation | d(ball now, own players before) − d(ball now, own players now). d is the distance from the ball to the nearest active own player, teammates included. |
+| situation | d(ball now, learner before) − d(ball now, learner now). Only the learner counts. |
 | pass | Settles a learner kick once, on top of progress |
 
-Situation measures both distances to the ball's current position, so only our players' movement counts. Approaching the ball earns reward, moving away costs reward, and keeping the same distance (turning, or dribbling with the ball) earns 0. Opponents do not enter. Distances are uncapped. If either snapshot has no active own player, the term is 0.
+Situation measures both distances to the ball's current position, so only the learner's movement counts. Approaching the ball earns reward, moving away costs reward, and keeping the same distance (turning, or dribbling with the ball) earns 0. A teammate closing in earns the learner nothing, and opponents do not enter. Distances are uncapped. If the learner is inactive in either snapshot, the term is 0.
 
 Progress pays the ball's movement during a pass as it happens, so it is counted once. The pass term only adds what progress has not paid. With credited = P(ball now) − P(kick origin), the progress already paid for this kick:
 
-- kept (within 0.16 m of the target, teammate owns, ball rests below 0.04 m/s, goal, or the learner kicks again): 0
+The kick is tracked while the ball rolls, until the next touch, a stop, out, a goal or timeout. A touch means ownership (one side within 0.25 m of the ball). Once a teammate owns the ball, the rest belongs to the next play.
+
+- kept (a teammate owns it, the learner owns it again after the ball left it, the ball rests below 0.04 m/s, goal, or the learner kicks again): 0
 - intercepted or out: c_loss − credited, so progress + pass = c_loss = −2. If progress paid +1, the pass term pays −3.
 - timeout mid-pass: `p × credited + (1 − p) × c_loss − credited`
 
@@ -30,7 +34,7 @@ A kick that is intercepted, goes out or times out on its own step settles on tha
 
 p is the lane-clearance chance saved when the robot strikes the ball (logged as `p_at_kick`), and only timeouts use it. It is the chance that every active opponent misses the segment from the ball to the target. Each opponent's stop chance is a Gaussian in its distance to the segment, with width sigma0 + width_k × opp_max_speed × travel time (0.12 m, 1, 0.35 m/s). Travel time is the distance along the segment divided by the ball speed from consecutive positions, at least 0.10 m/s. Opponent velocity and facing are ignored.
 
-Diagnostics, summed per episode: `kicks`, `passes_arrived` (kept, without re-kicks), `passes_intercepted`, `passes_out`, `intercepted_on_kick` (lost to an opponent on the kick step) and `p_at_kick`. Mean p per kick is `p_at_kick / kicks` when kicks is positive. Evaluation replays also record every nonzero diagnostic per step in the episode JSON under `frames.events`, with its value.
+Diagnostics, summed per episode: `kicks`, `passes_kept` (kept, without re-kicks), `passes_intercepted`, `passes_out`, `intercepted_on_kick` (lost to an opponent on the kick step) and `p_at_kick`. Mean p per kick is `p_at_kick / kicks` when kicks is positive. Evaluation replays also record every nonzero diagnostic per step in the episode JSON under `frames.events`, with its value.
 
 ## Curriculum
 

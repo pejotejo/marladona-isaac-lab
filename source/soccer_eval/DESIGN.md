@@ -215,7 +215,9 @@ Episode JSON (`schema: "soccer_eval.episode/1"`, columnar, ego frame, rounded to
     "robots": [[[x, y, yaw], ...per robot], ...per frame],
     "owner": [-1, 0],                       # index into "robots", -1 none
     "reward": {"progress": [0.0, 0.03], "goal": [0, 0]},   # weighted per-step values
-    "events": [{"t": 3.2, "type": "possession_lost"}, {"t": 3.2, "type": "kicks", "value": 1}]   # events + nonzero reward diagnostics
+    "events": [{"t": 3.2, "type": "possession_lost"}, {"t": 3.2, "type": "kicks", "value": 1}],   # events + nonzero reward diagnostics
+    "trace": {"turn_requested": [...], "turn_applied": [...],   # learner turn command, rad/s; applied = mean over substeps
+              "kick_control": [...], "kick_request": [...], "strike": [...], "touch": [...]}   # 0/1 per frame
   },
   "metrics": {"goals_for": 1, "possession_ego": 0.41}
 }

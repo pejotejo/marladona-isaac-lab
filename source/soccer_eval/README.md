@@ -70,4 +70,6 @@ The **Step** and **Cumulative** tabs beside the pitch switch the reward table an
 
 On the pitch, L marks the learner (white ring), T0… its teammates and O0… the opponents. White arrows show heading; each tag sits behind its robot.
 
+The **Learner turn** chart under the pitch shows, on one timeline, the turn rate the policy requested and the one applied (mean over physics substeps, rad/s). Dots on the applied line mark steps where the automatic kick controller supplied the command. Markers along the top show accepted kick requests; markers along the bottom show strikes and touches (the learner gaining ownership).
+
 Pick an episode from the recordings list in the left panel. To open it, click the leftmost of the three panel buttons at the top right. Scrub the timeline to follow the pitch and reward bars, or switch between the Step and Cumulative tabs.

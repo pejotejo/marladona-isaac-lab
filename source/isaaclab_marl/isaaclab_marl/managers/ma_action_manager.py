@@ -147,6 +147,8 @@ class BaseMovementAction(ActionTerm, MultiAgentAction):
         ] * (-speed_limit[0][1])
         target_vel[..., 1] = target_vel[..., 1] * speed_limit[1][0]
         target_rot_vel = target_rot_vel * speed_limit[2][0]
+        if self.agent_cfg.field_margin is not None:
+            target_vel = self._hold_field_margin(target_vel, self.agent_cfg.field_margin)
 
         self.target_velocity_cmd[..., :2] = target_vel
         self.target_velocity_cmd[..., 2] = target_rot_vel
@@ -161,6 +163,20 @@ class BaseMovementAction(ActionTerm, MultiAgentAction):
         inactive_agents = self._env.env_data.inactive.view(self.num_envs, -1)
         self._force[inactive_agents] = 0
         self._torque[inactive_agents] = 0
+
+    def _hold_field_margin(self, velocity_b, margin):
+        """A robot centre at `margin` past a line may not walk further out; along the line and back in stay."""
+        data = self._env.env_data
+        pose = self.agents.base_pose_w.view(self.num_envs, self.num_agents_per_env, 3)
+        velocity_w = rotate2d(velocity_b[..., 0], velocity_b[..., 1], -pose[..., 2])
+        limit = torch.stack(
+            (data.field_length / 2 + margin, torch.full_like(data.field_length, data.field_width / 2 + margin)),
+            dim=-1,
+        )[:, None]
+        position = pose[..., :2]
+        outward = ((position >= limit) & (velocity_w > 0)) | ((position <= -limit) & (velocity_w < 0))
+        velocity_w = velocity_w.masked_fill(outward, 0.0)
+        return rotate2d(velocity_w[..., 0], velocity_w[..., 1], pose[..., 2])
 
 
 class SoccerMotionAction(BaseMovementAction):
@@ -181,6 +197,21 @@ class SoccerMotionAction(BaseMovementAction):
         self._kick_target = torch.zeros((*shape, 2), device=self.device)
         self._kick_strength = torch.zeros(shape, device=self.device)
         self._kick_elapsed = torch.zeros(shape, device=self.device)
+        # Per env step: accepted kick requests, substeps driven by the kick controller, applied turn rate.
+        self.kick_requested = torch.zeros(shape, dtype=torch.bool, device=self.device)
+        self.kick_controlled = torch.zeros(shape, dtype=torch.bool, device=self.device)
+        self._applied_turn_sum = torch.zeros(shape, device=self.device)
+        self._substeps = 0
+
+    @property
+    def requested_turn(self):
+        """The policy's turn command this step, rad/s."""
+        return self._raw_actions[..., 2].clip(-1, 1) * self.agent_cfg.cmd_speed_limit[2][0]
+
+    @property
+    def applied_turn(self):
+        """Mean turn command sent to the robot this step, rad/s, after the kick controller."""
+        return self._applied_turn_sum / max(self._substeps, 1)
 
     def process_actions(self, actions: torch.Tensor):
         if not torch.isfinite(actions).all():
@@ -207,6 +238,10 @@ class SoccerMotionAction(BaseMovementAction):
         self._kick_active[new_kick] = True
         self._kick_was_requested[:] = requested
         self._kick_elapsed[new_kick] = 0.0
+        self.kick_requested[:] = new_kick
+        self.kick_controlled[:] = False
+        self._applied_turn_sum[:] = 0.0
+        self._substeps = 0
 
     def reset(self, env_ids: Sequence[int] | None = None) -> None:
         if env_ids is None:
@@ -387,10 +422,13 @@ class SoccerMotionAction(BaseMovementAction):
             pose, direction, approach_position
         )
         self._select_walking_commands(automatic, valid_target)
+        self.kick_controlled |= self._kick_active
         ready_to_kick = self._get_kick_ready(yaw_error)
         self._execute_kicks(ready_to_kick, direction)
 
         super().apply_actions()
+        self._applied_turn_sum += self.target_velocity_cmd[..., 2]
+        self._substeps += 1
         self._apply_ball_friction()
         self._update_kick_timeout()  # TODO change to hystresis
 

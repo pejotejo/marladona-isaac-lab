@@ -38,6 +38,10 @@ def cpu_snapshot(world):
     return replace(world, **tensors, prev=cpu_snapshot(world.prev) if world.prev else None)
 
 
+# The learner's turn per step: rad/s commands, and 0/1 flags for the kick controller and ball contact.
+TRACE = ("turn_requested", "turn_applied", "kick_control", "kick_request", "strike", "touch")
+
+
 class Replay:
     def __init__(self, policy, checkpoint, scenario, episode, seed, weights, world, index):
         self.index = index
@@ -54,6 +58,7 @@ class Replay:
             "owner": [],
             "reward": {k: [] for k in weights},
             "events": [],
+            "trace": {k: [] for k in TRACE},
         }
         self.data = {
             "schema": SCHEMA,
@@ -77,7 +82,7 @@ class Replay:
         }
         self.append(world, {})
 
-    def append(self, world, rewards, events=None, diagnostics=None):
+    def append(self, world, rewards, events=None, diagnostics=None, trace=None):
         i = self.index
         t = round(world.t[i].item(), 3)
         f = self.frames
@@ -93,6 +98,8 @@ class Replay:
         f["owner"].append(owner)
         for key, values in f["reward"].items():
             values.append(rounded(rewards[key][i].item()) if rewards else 0.0)
+        for key, values in f["trace"].items():
+            values.append(rounded(float(trace[key][i])) if trace else 0.0)
         if world.prev:
             if events is None:
                 events = {name: fn(world) for name, fn in EVENTS.items()}

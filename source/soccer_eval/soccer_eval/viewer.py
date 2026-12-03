@@ -37,9 +37,13 @@ def _blueprint(field):
     x, y = field["length"] / 2 + 0.3, field["width"] / 2 + 0.3
     return rrb.Blueprint(
         rrb.Horizontal(
-            rrb.Spatial2DView(
-                name="Pitch", origin="/pitch", background=[27, 85, 58],
-                visual_bounds=rrb.VisualBounds2D(x_range=[-x, x], y_range=[-y, y]),
+            rrb.Vertical(
+                rrb.Spatial2DView(
+                    name="Pitch", origin="/pitch", background=[27, 85, 58],
+                    visual_bounds=rrb.VisualBounds2D(x_range=[-x, x], y_range=[-y, y]),
+                ),
+                rrb.TimeSeriesView(name="Learner turn (rad/s)", origin="/turn"),
+                row_shares=[3, 1],
             ),
             rrb.Tabs(
                 _reward_tab("Step", "reward", "cum"),
@@ -91,6 +95,31 @@ def _play(rec, frames, robots):
         rec.log(
             "pitch/trail", rr.LineStrips2D([ball[max(0, i - 7) : i + 1]], colors=[237, 199, 98], radii=0.012)
         )
+
+
+def _turn(rec, trace, t):
+    """One timeline: requested and applied turn rate, kick-controller steps on the applied line,
+    kick requests along the top and ball contact along the bottom."""
+    if not trace or not trace["turn_requested"]:
+        return
+    t = np.asarray(t)
+    requested, applied = np.asarray(trace["turn_requested"]), np.asarray(trace["turn_applied"])
+    top = max(np.abs(requested).max(), np.abs(applied).max(), 0.5) * 1.15
+    rec.log("turn/requested", rr.SeriesLines(colors=SERIES[0], widths=1.5, names="requested"), static=True)
+    rec.log("turn/applied", rr.SeriesLines(colors=SERIES[1], widths=1.5, names="applied"), static=True)
+    for name, values in (("requested", requested), ("applied", applied)):
+        rec.send_columns(f"turn/{name}", indexes=[rr.TimeColumn("t", duration=t)], columns=rr.Scalars.columns(scalars=values))
+    marks = (
+        ("kick_control", "kick controller", applied, SERIES[2], "circle"),
+        ("kick_request", "kick request", np.full(len(t), top), SERIES[3], "down"),
+        ("strike", "strike", np.full(len(t), -top), SERIES[4], "diamond"),
+        ("touch", "touch (owns ball)", np.full(len(t), -top), SERIES[5], "up"),
+    )
+    for key, label, y, color, marker in marks:
+        hit = np.asarray(trace[key]) > 0
+        rec.log(f"turn/{key}", rr.SeriesPoints(colors=color, names=label, markers=marker, marker_sizes=3), static=True)
+        if hit.any():
+            rec.send_columns(f"turn/{key}", indexes=[rr.TimeColumn("t", duration=t[hit])], columns=rr.Scalars.columns(scalars=y[hit]))
 
 
 def _strips(rec, path, times, start, end, radius, values):
@@ -174,6 +203,7 @@ def _record(ep, run, path, blueprint):
         _pitch(rec, ep["field"])
         _play(rec, ep["frames"], ep["robots"])
         _rewards(rec, ep["frames"], ep["reward_weights"])
+        _turn(rec, ep["frames"].get("trace"), ep["frames"]["t"])
     finally:
         rec.disconnect()
 

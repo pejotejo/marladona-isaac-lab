@@ -51,9 +51,10 @@ def evaluate(policy, args):
                 terms = {name: values.cpu() for name, values in matches.terms.items()}
                 events = {name: fn(world) for name, fn in EVENTS.items()}
                 diagnostics = {name: values.cpu() for name, values in matches.diagnostics.items()}
+                trace = {name: values.cpu() for name, values in matches.trace.items()}
                 tracker.update(matches.terminal, matches.terms, matches.diagnostics)
                 for replay in active.values():
-                    replay.append(world, terms, events, diagnostics)
+                    replay.append(world, terms, events, diagnostics, trace)
                 finished = [k for k, ended in enumerate(done.tolist()) if ended and k in active]
                 if not finished:
                     continue

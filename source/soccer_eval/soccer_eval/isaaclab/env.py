@@ -81,7 +81,9 @@ class MatchScenarios:
         self.kick_target = torch.zeros_like(self.ball_default_pos)
         self.kick_origin = torch.zeros_like(self.ball_default_pos)
         self.kick_opponents = torch.zeros_like(shape[:, 1, :, :2])
-        env.action_manager.get_term("motion").on_kick = self.record_kick
+        self.motion = env.action_manager.get_term("motion")
+        self.motion.on_kick = self.record_kick
+        self.trace = {}
 
     def record_kick(self, env_ids, agent_ids, targets):
         learner = agent_ids == 0
@@ -131,6 +133,15 @@ class MatchScenarios:
             world.kick_opponents = self.kick_opponents.clone()
             self.timeout = world.timeout = world.t + 1e-6 >= self.duration[self.ids]
             self.terms, self.diagnostics = self.policy.reward(world, self.memory)
+            learner_owns = (world.owner_team == 0) & (world.owner_robot == 0)
+            self.trace = {  # The learner's turn this step, for replays.
+                "turn_requested": self.motion.requested_turn[:, 0].clone(),
+                "turn_applied": self.motion.applied_turn[:, 0].clone(),
+                "kick_control": self.motion.kick_controlled[:, 0].clone(),
+                "kick_request": self.motion.kick_requested[:, 0].clone(),
+                "strike": world.kicked,
+                "touch": learner_owns & ~((world.prev.owner_team == 0) & (world.prev.owner_robot == 0)),
+            }
             self.reason = torch.zeros_like(self.ids)
             for i, (name, fn) in enumerate(EVENTS.items(), 1):
                 hit = self.end_on[name][self.ids] & fn(world)
@@ -161,6 +172,9 @@ def scenario_timeout(env):
     return env.init_pos_manager.capture().timeout
 
 
+FIELD_MARGIN = 0.25  # Robot centres may walk this far past the painted lines, no further.
+
+
 class ScenarioEnv(FastSACEnv):
     def __init__(self, policy, stages, count, seed, device, checkpoints=None, partners=(), evaluated=None):
         cfg = SoccerFastSACEnvCfg(team_size=policy.team_size)
@@ -174,6 +188,7 @@ class ScenarioEnv(FastSACEnv):
         terrain.curriculum = False
         cfg.curriculum.terrain_levels = None
         cfg.defer_ball_border_reset = True
+        cfg.soccer_game.agents.field_margin = FIELD_MARGIN
         cfg.events.scenario_spawn = EventTermCfg(func=reset_velocity, mode="reset")
         cfg.rewards = {
             name: RewardTermCfg(func=reward_term, weight=1.0, params={"name": name})

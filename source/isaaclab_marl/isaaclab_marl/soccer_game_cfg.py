@@ -49,6 +49,8 @@ class SoccerAgentsCfg:
         [2.5, -2.5],
     ]  # action limit 0, 1, 2
     kick_timeout = 10.0
+    # How far past the painted lines a robot centre may walk; None leaves the field open.
+    field_margin = None
 
     kick_position_gain = 2.0
     kick_rotation_gain = 2.0
