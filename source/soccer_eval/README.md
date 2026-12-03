@@ -6,11 +6,11 @@ From the repository root, install with `uv sync --locked`. The core uses batched
 uv run python -m pytest source/soccer_eval/tests
 uv run python -m subpolicies train midfield --num_envs 16 --iterations 3
 uv run python -m subpolicies eval midfield --run "$RUN" --episodes 2
-uv run python -m subpolicies view "$EVAL"
+uv run python -m subpolicies view            # every evaluation under wks_logs/subpolicies
 uv run python -m soccer_eval report "$EVAL" "$OTHER_EVAL"
 ```
 
-Training prints the run directory (`RUN`). Evaluation defaults to the highest numbered checkpoint. Select another with `--checkpoint model_0001000.pt`. Each scenario gets the requested number of seeded episodes. Read `eval/<checkpoint>_seed<seed>_n<episodes>/summary.md`. Training and evaluation always run headless. Use `--force` to replace an existing evaluation with the same settings. Both `view` and `report` accept multiple evaluation directories.
+Training prints the run directory (`RUN`). Evaluation defaults to the highest numbered checkpoint. Select another with `--checkpoint model_0001000.pt`. Each scenario gets the requested number of seeded episodes. Read `eval/<checkpoint>_seed<seed>_n<episodes>/summary.md`. Training and evaluation always run headless. Use `--force` to replace an existing evaluation with the same settings. `view` and `report` accept evaluation, run or any parent directories, several at once.
 
 - **Scenario** — define a `Scenario` like those in `subpolicies/midfield/scenarios.py`. The learner occupies `own[0]`. Missing slots park off-field. Give other robots a `Bot`, `Scripted`, `Checkpoint`, `OneOf(*controls, weights=...)` or `SelfPlay(pool=5, fallback=...)` controller. OneOf draws independently per robot and match at reset. SelfPlay draws from recent checkpoints and supplied partners in training, and uses the evaluated checkpoint in evaluation. `Point` and `Box` use normalized field coordinates. `NearBall` and `NearRobot` use metre radii. Use `angle=(lo, hi)` for a sector in ego-frame radians. Boxes and relative regions accept `min_gap` in metres from the ball and earlier robots. A robot anchor must occur earlier in own-then-opponent roster order.
 - **Metric** — add `Metric(name, fn, reduce)` to the policy. Built-in metrics and weighted episode reward sums are automatic. A missing first touch is null and excluded from its summary mean. End-reason means are fractions and the Markdown table gives counts.
@@ -62,14 +62,16 @@ Weighted terms appear in `summary.md` as `reward/<name>`, in the completed-episo
 
 ## Reading the replay
 
-Open the short URL printed by `view`, usually `http://<host>:9877/`. It uses the machine’s Tailscale name when available, or its hostname. Set `SOCCER_EVAL_HOST` to change the printed name. You can also open the short URL with any hostname or IP address that reaches the server. That page serves Rerun’s web viewer itself, gzipped and cacheable, so the browser downloads the ~12 MB viewer once and later only the replay; the viewer connects to the data port (normally 9876) using the address you entered. Busy ports fall back to free ones. Ctrl+C stops the servers. The generated `replay.rrd` stays in the evaluation or run directory.
+Evaluation writes one Rerun recording per episode to `eval/<evaluation>/replay/<scenario>_ep<k>.rrd`, next to the episode JSON. `view` builds any that are missing, older than their JSON or from an older viewer format; one worker per CPU core.
 
-**Step** is the weighted value a term gave at the selected control step (0.08 s).
-**Cumulative** is the running sum since episode start, showing how much that term has contributed so far.
-The **Step** and **Cumulative** tabs beside the pitch switch the reward table and the chart below it together. Each row has one gauge beside its number. On the Step tab, the needle swings around the centre line on a log scale shared by all rows, so small and large steps both stay visible. On the Cumulative tab, the bar grows from the centre on a linear scale shared by all rows, TOTAL included. Green is positive, red is negative, grey is zero; left is negative. Terms stay ordered by absolute episode total. Colours read in both Rerun's light and dark theme.
+`view` starts one Rerun data server with one dataset per evaluation, named `<policy> <run> <evaluation>`. Without arguments it covers every evaluation under `wks_logs/subpolicies`. It looks for new evaluations every 20 s, so keep one viewer running while you train and evaluate. Registering takes about 2 s per 120 episodes, newest evaluation first. The address is up before that finishes.
+
+Open the short URL printed by `view`, usually `http://<host>:9877/`. It uses the machine's Tailscale name when available, or its hostname. Set `SOCCER_EVAL_HOST` to change the printed name. You can also open the short URL with any hostname or IP address that reaches the server. That page serves Rerun's web viewer itself, gzipped and cacheable, so the browser downloads the ~12 MB viewer once. The viewer connects to the data server (normally port 9876) using the address you entered. Busy ports fall back to free ones. Ctrl+C stops the servers.
+
+The **Sources** panel on the left lists the datasets. Open one to see its episodes (segments, `<scenario>_ep<k>`) and click an episode to load it; only that episode is downloaded. Scrub the timeline to follow the pitch and the rewards.
+
+The **Rewards** table lists each term with its weight, its weighted **Step** value at the selected control step (0.08 s) and its **Cumulative** sum since episode start, then the total. Terms are ordered by absolute episode total. Below it, the **Cumulative** and **Step** chart tabs show the same values over the episode, one coloured line per term and a grey total.
 
 On the pitch, L marks the learner (white ring), T0… its teammates and O0… the opponents. White arrows show heading; each tag sits behind its robot.
 
 The **Learner turn** chart under the pitch shows, on one timeline, the turn rate the policy requested and the one applied (mean over physics substeps, rad/s). Dots on the applied line mark steps where the automatic kick controller supplied the command. Markers along the top show accepted kick requests; markers along the bottom show strikes and touches (the learner gaining ownership).
-
-Pick an episode from the recordings list in the left panel. To open it, click the leftmost of the three panel buttons at the top right. Scrub the timeline to follow the pitch and reward bars, or switch between the Step and Cumulative tabs.

@@ -1,18 +1,21 @@
-"""Serve a replay in rerun's web viewer behind one short, stable, cache-friendly address.
+"""Serve rerun's web viewer behind one short, stable, cache-friendly address.
 
 rerun's own web server sends the ~40 MB viewer uncompressed and without cache headers, on a
 new port each run, so browsers download it every time. This server sits on a fixed port,
 proxies the viewer files once, gzips them and lets the browser keep them (ETag = rerun version).
+The short URL points the viewer at the Rerun data server, whose datasets fill the Sources panel.
 """
 
 import gzip
 import json
+import os
+import signal
 import socket
 import subprocess
 import sys
 import urllib.request
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from threading import Lock, Thread
 from urllib.parse import quote, urlsplit
 
@@ -21,20 +24,22 @@ import rerun as rr
 ETAG = f'"rerun-{rr.__version__}"'
 
 
-def serve(replay: Path, host: str, port: int = 9877):
-    """Block until Ctrl-C, serving `replay` at http://<host>:<port>/."""
+def serve(host: str, data_port: int, port: int = 9877):
+    """Block until Ctrl-C, serving the viewer at http://<host>:<port>/, connected to the data server."""
     with ThreadingHTTPServer(("", free_port(port)), _Viewer) as server:
-        server.grpc = free_port(9876)
+        server.data = data_port
         server.web = free_port(0)
-        while server.web == server.grpc:
-            server.web = free_port(0)
         server.files, server.lock = {}, Lock()
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
-            print(f"Replay: {replay}\nOpen http://{host}:{server.server_port}/", flush=True)
-            subprocess.run([sys.executable, "-m", "rerun", "--serve-web", "--web-viewer-port",
-                            str(server.web), "--port", str(server.grpc), replay], check=True)
+            print(f"Open http://{host}:{server.server_port}/", flush=True)
+            # With a server URL, rerun hosts only the web viewer files (no gRPC proxy of its own).
+            args = [sys.executable, "-m", "rerun", "--serve-web", "--web-viewer-port", str(server.web),
+                    f"rerun+http://127.0.0.1:{data_port}"]
+            with child(args) as web:
+                if web.wait():
+                    raise subprocess.CalledProcessError(web.returncode, args)
         except KeyboardInterrupt:
             pass
         finally:
@@ -82,7 +87,7 @@ class _Viewer(BaseHTTPRequestHandler):
             return self.server.files[path]
 
     def _redirect(self):
-        """Point the viewer at the data port, using the host name the browser used."""
+        """Point the viewer at the data server, using the host name the browser used."""
         try:
             host = urlsplit("//" + self.headers.get("Host", "")).hostname
             if not host or any(c.isspace() for c in host):
@@ -92,7 +97,7 @@ class _Viewer(BaseHTTPRequestHandler):
             return
         if ":" in host:
             host = f"[{host}]"
-        data = quote(f"rerun+http://{host}:{self.server.grpc}/proxy", safe="")
+        data = quote(f"rerun+http://{host}:{self.server.data}", safe="")
         self.send_response(302)
         self.send_header("Location", f"/?url={data}")
         self.send_header("Cache-Control", "no-store")  # The data port can differ between runs.
@@ -100,6 +105,19 @@ class _Viewer(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+@contextmanager
+def child(args, **kwargs):
+    """A subprocess in its own process group, stopped together with what it started
+    (`python -m rerun` runs the rerun binary as a child of its own)."""
+    process = subprocess.Popen(args, start_new_session=True, **kwargs)
+    try:
+        yield process
+    finally:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
+        process.wait()
 
 
 def tailscale_name() -> str | None:

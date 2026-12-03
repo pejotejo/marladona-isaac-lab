@@ -22,14 +22,14 @@ source/soccer_eval/                 # installable package (editable uv path depe
     metrics.py      # Metric(name, fn, reduce) + DEFAULT_METRICS
     tracker.py      # EpisodeTracker: per-env accumulation of metrics, reward and diagnostic sums -> episode records
     record.py       # episode JSON writer/reader, summary.json + summary.md
-    viewer.py       # episode JSON -> rerun recording (.rrd); rerun is the viewer
-    serve.py        # short URL on :9877, serves the rerun web viewer gzipped + cacheable
+    viewer.py       # episode JSON -> one rerun recording per episode; datasets on a rerun data server
+    serve.py        # short URL on :9877, serves the rerun web viewer gzipped + cacheable, points it at the data server
     __main__.py     # CLI without simulator: `view`, `report`
     isaaclab/       # THE ONLY place importing isaaclab / isaaclab_marl / rsl_marl
       env.py        # build env cfg, spawn injection, reward/termination injection, World extraction
       control.py    # controller dispatch (learner, bot, scripted, checkpoint, idle) -> 7-dim actions
       train.py      # FastSAC training loop wiring, run dir, train_log.jsonl
-      evaluate.py   # evaluation runner -> episodes + summary + replay.rrd
+      evaluate.py   # evaluation runner -> episodes + summary + replay/
   tests/            # CPU-only tests of the pure core (no Isaac Sim)
 
 subpolicies/                         # repo root: everything policy-specific
@@ -196,7 +196,8 @@ wks_logs/subpolicies/<policy>/<YYYY-mm-dd_HH-MM-SS>[_tag]/
     summary.json        # {scenario: {metric: {mean, std, n}}}
     summary.md          # same, as markdown tables (first thing to read)
     episodes/<scenario>/<k>.json   # replay frames, schema below
-    replay.rrd          # rerun recording of all episodes: `rerun replay.rrd`
+    replay/<scenario>_ep<k>.rrd  # one rerun recording per episode: `rerun replay/duel_ep0.rrd`
+    replay/layout.rbl   # viewer layout, the dataset's default blueprint
 ```
 
 Episode JSON (`schema: "soccer_eval.episode/1"`, columnar, ego frame, rounded to 3 decimals):
@@ -228,7 +229,7 @@ Episode JSON (`schema: "soccer_eval.episode/1"`, columnar, ego frame, rounded to
 ```
 uv run python -m subpolicies train midfield [--num_envs N] [--iterations K] [--tag x] [--device cuda:0] [--partners PATH ...]
 uv run python -m subpolicies eval  midfield --run <run dir> [--checkpoint model_5000.pt] [--episodes 20] [--device cuda:0]
-uv run python -m soccer_eval view   <eval dir>...    # (re)build replay.rrd and open it in rerun
+uv run python -m soccer_eval view   <dir>...         # serve all evaluations below the dirs in rerun
 uv run python -m soccer_eval report <eval dir>...    # markdown comparison table to stdout
 ```
 
@@ -238,4 +239,6 @@ We do not build a custom UI. [rerun](https://rerun.io) (`rerun-sdk`) shows the r
 episode is one rerun recording; the pitch is a 2D view (field lines, goals, robots with heading,
 ball + trail, owner), the Rewards document shows weighted step and cumulative values, and the chart tabs show cumulative
 and per-step rewards for each term and the total.
+`view` serves every evaluation as one dataset on a Rerun data server (`rerun server`); the
+viewer's Sources panel lists them and loads one episode at a time.
 Numbers for comparing checkpoints live in `summary.md` / `report`.

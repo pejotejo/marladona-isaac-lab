@@ -2,6 +2,8 @@ import argparse
 from importlib import import_module
 from pathlib import Path
 
+LOGS = Path(__file__).resolve().parents[1] / "wks_logs" / "subpolicies"
+
 
 def positive(value):
     count = int(value)
@@ -28,12 +30,13 @@ def main():
         command.add_argument("--seed", type=int, default=7)
         command.add_argument("--device", default="cuda:0")
     view = commands.add_parser("view")
-    view.add_argument("eval_dirs", nargs="+", type=Path)
+    view.add_argument("dirs", nargs="*", type=Path, default=[LOGS],
+                      help="evaluation, run or any parent directories (default: all subpolicy runs)")
     args = parser.parse_args()
     if args.command == "view":
         from soccer_eval.viewer import show
 
-        show(args.eval_dirs)
+        show(args.dirs)
         return
     if not args.policy.isidentifier():
         parser.error("Policy must be a Python module name")

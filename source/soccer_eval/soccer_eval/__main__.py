@@ -8,16 +8,16 @@ from .record import markdown
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["view", "report"])
-    parser.add_argument("eval_dirs", type=Path, nargs="+")
+    parser.add_argument("dirs", type=Path, nargs="+", help="evaluation, run or any parent directories")
     args = parser.parse_args(argv)
     if args.command == "view":
         from .viewer import show
 
-        show(args.eval_dirs)
+        show(args.dirs)
     else:
         from .viewer import expand
 
-        dirs = expand(args.eval_dirs)
+        dirs = expand(args.dirs)
         print(markdown({str(d): json.loads((d / "summary.json").read_text()) for d in dirs}), end="")
 
 

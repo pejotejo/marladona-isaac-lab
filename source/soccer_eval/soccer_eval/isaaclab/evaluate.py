@@ -6,7 +6,7 @@ from ..record import Replay, cpu_snapshot, write_episode, write_summary
 from ..scenario import Stage
 from ..signals import EVENTS
 from ..tracker import EpisodeTracker
-from ..viewer import build
+from ..viewer import prepare
 from .env import ScenarioEnv, snapshot
 
 
@@ -67,7 +67,7 @@ def evaluate(policy, args):
                     print(f"{scenario.name} episode {k}: {reason} at {world.t[k]:.2f}s", flush=True)
         print(f"Rollout {perf_counter() - started:.3f}s", flush=True)
         write_summary(out, results)
-        build([out], out / "replay.rrd")
+        prepare(out)
         print(f"Evaluation {out / 'summary.md'}", flush=True)
     finally:
         env.close()
