@@ -83,10 +83,12 @@ def test_region_units_and_parking():
 
 def test_terminal_metrics_and_replay(tmp_path):
     start = snapshot()
-    w = replace(start, t=start.t + 0.1, ball_pos=start.ball_pos + 1, prev=start)
+    w = replace(start, t=start.t + 0.1, ball_pos=start.ball_pos + 1, prev=start, kicked=torch.tensor([True, False]),
+                kick_origin=start.ball_pos + 1, kick_target=torch.tensor([[3.0, 0.5], [0.0, 0.0]]))
     tracker = EpisodeTracker([*DEFAULT_METRICS, Metric("last_x", lambda s: s.ball_pos[:, 0], "last")])
     tracker.update(w, {"advance": torch.tensor([2.0, 3.0])}, {"kicks": torch.tensor([1.0, 0.0])})
-    later = replace(w, t=w.t + 0.1, ball_pos=w.ball_pos + 0.5, prev=replace(w, prev=None))
+    later = replace(w, t=w.t + 0.1, ball_pos=w.ball_pos + 0.5, prev=replace(w, prev=None),
+                    kicked=torch.tensor([False, False]))
     tracker.update(later, {"advance": torch.tensor([1.0, 2.0])}, {"kicks": torch.tensor([1.0, 0.0])})
     first = tracker.finish([0])[0]
     assert first["reward/advance"] == 3 and first["ball_progress_m"] == 1.5 and first["kicks"] == 2
@@ -101,6 +103,9 @@ def test_terminal_metrics_and_replay(tmp_path):
     path = write_episode(tmp_path, ep)
     assert read_episode(path) == ep
     assert ep["frames"]["owner"] == [0, 0, 0]
+    kicks = [e for e in ep["frames"]["events"] if e["type"] == "kick_target"]  # Only where the learner struck.
+    assert kicks == [{"t": pytest.approx(0.1), "type": "kick_target",
+                      "origin": pytest.approx(w.kick_origin[0].tolist()), "target": [3.0, 0.5]}]
     assert sum(ep["frames"]["reward"]["advance"]) == ep["metrics"]["reward/advance"]
     summary = summarize([ep])
     assert summary["heldout"]["reward/advance"] == {"mean": 3, "std": 0, "n": 1}

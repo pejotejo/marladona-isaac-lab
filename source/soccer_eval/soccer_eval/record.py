@@ -106,6 +106,9 @@ class Replay:
             for name, hits in events.items():
                 if hits[i]:
                     f["events"].append({"t": t, "type": name})
+        if world.kicked is not None and world.kicked[i]:  # The learner struck the ball: where it aimed.
+            f["events"].append({"t": t, "type": "kick_target", "origin": rounded(world.kick_origin[i, :2].tolist()),
+                                "target": rounded(world.kick_target[i, :2].tolist())})
         for name, values in (diagnostics or {}).items():  # Reward diagnostics, logged on the steps they are nonzero.
             if value := values[i].item():
                 f["events"].append({"t": t, "type": name, "value": rounded(value)})

@@ -62,15 +62,24 @@ Weighted terms appear in `summary.md` as `reward/<name>`, in the completed-episo
 
 ## Reading the replay
 
-Evaluation writes one Rerun recording per episode to `eval/<evaluation>/replay/<scenario>_ep<k>.rrd`, next to the episode JSON. `view` builds any that are missing, older than their JSON or from an older viewer format; one worker per CPU core.
+Evaluation turns each episode into a Rerun layer, `eval/<evaluation>/replay/<scenario>_ep<k>.rrd`, next to the episode JSON, plus `replay/info.rrd` with the pitch lines and the evaluation summary. `view` builds any that are missing, older than their JSON or from an older viewer format; one worker per CPU core.
 
-`view` starts one Rerun data server with one dataset per evaluation, named `<policy> <run> <evaluation>`. Without arguments it covers every evaluation under `wks_logs/subpolicies`. It looks for new evaluations every 20 s, so keep one viewer running while you train and evaluate. Registering takes about 2 s per 120 episodes, newest evaluation first. The address is up before that finishes.
+`view` starts one Rerun data server. Each training run is one dataset, named `<policy> <run>`; each of its evaluations is one row (segment) of that dataset, named after the evaluation folder, e.g. `model_0003000_seed7_n4`; the episodes are layers of that row. The layout of a run is saved next to its evaluations as `<run>/eval/layout.rbl`. Without arguments `view` covers every evaluation under `wks_logs/subpolicies`. It looks for new evaluations every 20 s, so keep one viewer running while you train and evaluate. Registering takes about 2 s per 120 episodes, newest evaluation first. The address is up before that finishes.
 
 Open the short URL printed by `view`, usually `http://<host>:9877/`. It uses the machine's Tailscale name when available, or its hostname. Set `SOCCER_EVAL_HOST` to change the printed name. You can also open the short URL with any hostname or IP address that reaches the server. That page serves Rerun's web viewer itself, gzipped and cacheable, so the browser downloads the ~12 MB viewer once. The viewer connects to the data server (normally port 9876) using the address you entered. Busy ports fall back to free ones. Ctrl+C stops the servers.
 
-The **Sources** panel on the left lists the datasets. Open one to see its episodes (segments, `<scenario>_ep<k>`) and click an episode to load it; only that episode is downloaded. Scrub the timeline to follow the pitch and the rewards.
+The **Sources** panel on the left lists the runs. Open one and click an evaluation row: it loads all episodes of that evaluation and shows the first. Every episode has its own timeline, `<scenario> ep<k>`; switch episodes with the timeline dropdown at the left of the time bar at the bottom. The time bar starts collapsed; the bottom-panel button in the top-right toolbar expands it, and the expanded panel can be dragged taller at its top edge.
 
-The **Rewards** table lists each term with its weight, its weighted **Step** value at the selected control step (0.08 s) and its **Cumulative** sum since episode start, then the total. Terms are ordered by absolute episode total. Below it, the **Cumulative** and **Step** chart tabs show the same values over the episode, one coloured line per term and a grey total.
+The **Rewards** panel lists each term with its weight, its weighted **Step** value at the selected control step (0.08 s) and its **Cumulative** sum since episode start, then the total. Each value has a gauge: right of the centre line is positive. Step gauges use a log scale (three decades below the episode's largest step), cumulative gauges a linear one (the episode's largest absolute sum fills a gauge); all rows share the scale. Terms are ordered by absolute episode total. Below it, the **Cumulative** and **Step** chart tabs show the same values over the episode, one coloured line per term and a grey total.
+
+The pitch has overlays that you can switch on and off, and combine, with the eye icons under **Pitch › overlays** in the **Blueprint** panel:
+
+| Overlay | Shows | At start |
+|:--|:--|:-:|
+| `kick_target` | orange arrow from the ball to where the learner aimed, from its last strike on | on |
+| `ball_path` | the ball's path so far | on |
+| `walk_path` | each robot's path so far, in its team colour | off |
+| `heat_own` / `heat_opp` | where each team stood during the whole episode (blue own, red opponents) | off |
 
 On the pitch, L marks the learner (white ring), T0… its teammates and O0… the opponents. White arrows show heading; each tag sits behind its robot.
 

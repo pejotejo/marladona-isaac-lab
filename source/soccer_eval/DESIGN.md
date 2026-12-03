@@ -196,8 +196,9 @@ wks_logs/subpolicies/<policy>/<YYYY-mm-dd_HH-MM-SS>[_tag]/
     summary.json        # {scenario: {metric: {mean, std, n}}}
     summary.md          # same, as markdown tables (first thing to read)
     episodes/<scenario>/<k>.json   # replay frames, schema below
-    replay/<scenario>_ep<k>.rrd  # one rerun recording per episode: `rerun replay/duel_ep0.rrd`
-    replay/layout.rbl   # viewer layout, the dataset's default blueprint
+    replay/<scenario>_ep<k>.rrd  # one rerun layer per episode: `rerun replay/duel_ep0.rrd`
+    replay/info.rrd     # layer with the pitch lines and the summary columns of the dataset table
+  eval/layout.rbl       # viewer layout of the run, the dataset's default blueprint
 ```
 
 Episode JSON (`schema: "soccer_eval.episode/1"`, columnar, ego frame, rounded to 3 decimals):
@@ -216,7 +217,8 @@ Episode JSON (`schema: "soccer_eval.episode/1"`, columnar, ego frame, rounded to
     "robots": [[[x, y, yaw], ...per robot], ...per frame],
     "owner": [-1, 0],                       # index into "robots", -1 none
     "reward": {"progress": [0.0, 0.03], "goal": [0, 0]},   # weighted per-step values
-    "events": [{"t": 3.2, "type": "possession_lost"}, {"t": 3.2, "type": "kicks", "value": 1}],   # events + nonzero reward diagnostics
+    "events": [{"t": 3.2, "type": "possession_lost"}, {"t": 3.2, "type": "kicks", "value": 1},   # events + nonzero reward diagnostics
+               {"t": 3.2, "type": "kick_target", "origin": [0.4, 0.1], "target": [2.7, 0.3]}],   # learner strike: ball and aim
     "trace": {"turn_requested": [...], "turn_applied": [...],   # learner turn command, rad/s; applied = mean over substeps
               "kick_control": [...], "kick_request": [...], "strike": [...], "touch": [...]}   # 0/1 per frame
   },
@@ -235,10 +237,15 @@ uv run python -m soccer_eval report <eval dir>...    # markdown comparison table
 
 ## Viewer
 
-We do not build a custom UI. [rerun](https://rerun.io) (`rerun-sdk`) shows the replays: each
-episode is one rerun recording; the pitch is a 2D view (field lines, goals, robots with heading,
-ball + trail, owner), the Rewards document shows weighted step and cumulative values, and the chart tabs show cumulative
-and per-step rewards for each term and the total.
-`view` serves every evaluation as one dataset on a Rerun data server (`rerun server`); the
-viewer's Sources panel lists them and loads one episode at a time.
+We do not build a custom UI. [rerun](https://rerun.io) (`rerun-sdk`) shows the replays. `view`
+runs a Rerun data server (`rerun server`): one dataset per training run, one segment per
+evaluation, one layer per episode (all layers of a segment share its recording id). Each
+episode has its own timeline, so opening a segment loads every episode and the timeline
+dropdown picks one. Data that differs between episodes is never static: static rows are
+shared by all layers of a segment, so they would overwrite each other. Per-episode
+constants (team colours, labels, heatmaps) are one row at the episode's start instead.
+The pitch is a 2D view (field lines, goals, robots with heading, ball + trail, owner) with
+toggleable overlays (kick target, ball and walk paths, team heatmaps); the Rewards document
+shows weighted step and cumulative values with text gauges, and the chart tabs show
+cumulative and per-step rewards for each term and the total.
 Numbers for comparing checkpoints live in `summary.md` / `report`.
