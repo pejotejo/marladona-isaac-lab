@@ -165,7 +165,9 @@ class BaseMovementAction(ActionTerm, MultiAgentAction):
         self._torque[inactive_agents] = 0
 
     def _hold_field_margin(self, velocity_b, margin):
-        """A robot centre at `margin` past a line may not walk further out; along the line and back in stay."""
+        """A robot centre may not walk further than `margin` past a line; along the line and back in stay.
+        The outward speed is capped at the remaining distance over the brake time, so the robot slows before
+        the limit and walks back in when it got pushed past it."""
         data = self._env.env_data
         pose = self.agents.base_pose_w.view(self.num_envs, self.num_agents_per_env, 3)
         velocity_w = rotate2d(velocity_b[..., 0], velocity_b[..., 1], -pose[..., 2])
@@ -174,8 +176,8 @@ class BaseMovementAction(ActionTerm, MultiAgentAction):
             dim=-1,
         )[:, None]
         position = pose[..., :2]
-        outward = ((position >= limit) & (velocity_w > 0)) | ((position <= -limit) & (velocity_w < 0))
-        velocity_w = velocity_w.masked_fill(outward, 0.0)
+        brake = self.agent_cfg.field_margin_brake_time
+        velocity_w = velocity_w.clamp(min=(-limit - position) / brake, max=(limit - position) / brake)
         return rotate2d(velocity_w[..., 0], velocity_w[..., 1], pose[..., 2])
 
 

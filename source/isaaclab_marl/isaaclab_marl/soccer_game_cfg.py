@@ -51,6 +51,8 @@ class SoccerAgentsCfg:
     kick_timeout = 10.0
     # How far past the painted lines a robot centre may walk; None leaves the field open.
     field_margin = None
+    # Outward speed is capped at (limit - position) / this time: robots brake before the limit and walk back if past it.
+    field_margin_brake_time = 0.5
 
     kick_position_gain = 2.0
     kick_rotation_gain = 2.0
