@@ -65,6 +65,20 @@ Round 2 starts a fresh learner and curriculum. Round 1 checkpoints become availa
 
 On ARM hosts (DGX Spark / GB10) Isaac Sim needs `export LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1`, and `psutil` builds from source (install `gcc python3-dev`).
 
+## Findings: round5, own-approach situation and progress-net passes (2026-12-03)
+
+Run `2026-12-03_11-47-40_round5`: 10,000 iterations, at most 3v3, 1024 envs. The partners were round4 at 3k/15k/30k, round3 at 2k, round2 at 30k and round1b at 2k. The stage gates opened at 500, 1,200 and 1,700. Evaluation used 20 episodes per lineup, 30 s, with a full-speed chaser. Lineups are teammates,opponents.
+
+| Checkpoint | goals for: 0,0 / 0,1 / 0,3 / 0,5 / 2,3 / 4,5 | conceded | ball progress m | kicks | intercepted | pass reward | situation reward |
+|---|---|---|---|---|---|---|---|
+| 3k | 0 / 0 / 0 / 0 / 0 / 0 | 0–0.25 | −0.81 to 1.28 | 0–1.2 | 0–0.65 | 0 to −1.6 | −1.1 to 2.4 |
+| 6k | 0 / 0.10 / 0 / 0 / 0 / 0 | 0–0.15 | 0.81 to 3.09 | 1.6–4.1 | 0–1.45 | 0 to −3.2 | 1.7 to 3.7 |
+| 10k | 0 / 0.05 / 0.05 / 0 / 0 / 0 | 0–0.1 | 1.37 to 2.80 | 1.0–4.4 | 0–1.7 | 0 to −3.8 | −0.9 to 4.1 |
+
+- Scoring collapsed. The empty field gets no goals, against 1.00 for round4 at 3k. The ball still moves 1.4–2.8 m forward and few goals are conceded.
+- Kick-step interceptions are rare: 0–0.2 per episode.
+- The situation term is +2.3 to +4.1 per episode with opponents. It pays only for our own approach, but it measures toward the ball's current position. Over an episode it adds up every step in which the ball moved away from our nearest player, minus the net change in distance. Kicking the ball ahead and chasing it therefore earns situation reward for each metre the ball travels. Check the replays for kick-and-chase.
+
 ## Findings: round4, counterfactual situation and outcome-paid passes (2026-12-03)
 
 One run, 30,000 iterations, training at most 3v3. Teammates and opponents sample older policies: round3 checkpoints 2000/5000/10000/20000/30000, round2 4000/30000, round1b 2000, plus this run's five newest checkpoints. Gates passed at iterations 1,300, 2,500 and 3,200. Evaluation as before: 20 episodes per held-out lineup (teammates, opponents) up to 4,5, 30 s, full-speed chaser.
