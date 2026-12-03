@@ -69,6 +69,22 @@ Round 2 starts a fresh learner and curriculum. Round 1 checkpoints become availa
 
 On ARM hosts (DGX Spark / GB10) Isaac Sim needs `export LD_PRELOAD=/lib/aarch64-linux-gnu/libgomp.so.1`, and `psutil` builds from source (install `gcc python3-dev`).
 
+## Findings: round6, learner-only credit and 25 cm field margin (2026-12-03)
+
+Run `2026-12-03_13-22-56_round6`, trained on one RTX 3090. Settings were otherwise as in round5: 10,000 iterations, at most 3v3, 1024 envs, unchanged weights. Partners were round4 at 3k/15k/30k, round5 at 6k/10k, round3 at 2k, round2 at 30k and round1b at 2k. The stage gates opened at 1,600, 2,400 and 3,100. In stage 3, training reached 0.35–0.43 goals per episode, against 0.22 for round4 and 0.08 for round5. Evaluation used 20 episodes per lineup and 30 s; lineups are teammates,opponents.
+
+| Checkpoint | goals for: 0,0 / 0,1 / 0,3 / 0,5 / 2,3 / 4,5 | conceded | ball progress m | kicks | intercepted | pass reward |
+|---|---|---|---|---|---|---|
+| 3k | 0.70 / 0.30 / 0 / 0 / 0 / 0 | 0–0.2 | −0.80 to 3.68 | 0–4.5 | 0–1.65 | 0 to −3.8 |
+| 6k | 0.70 / 0.95 / 0.05 / 0.05 / 0.10 / 0 | 0–0.1 | 0 to 3.71 | 0.55–4.35 | 0–1.6 | 0 to −3.9 |
+| 10k | 0 / 0.65 / 0.20 / 0.20 / 0.50 / 0.15 | 0–0.1 | 1.58 to 3.62 | 2.35–8.95 | 0–2.4 | 0 to −5.9 |
+
+- With opponents, 10k is the best checkpoint so far: it scores in every lineup with opponents, including 0.50 in 2,3 and 0.15 in 4,5. It concedes at most 0.1 per episode.
+- On the empty field, 10k scores nothing. It brings the ball within 0.1–0.3 m of the goal line and stops short until time runs out; the 6k checkpoint still scores there 0.70 per episode.
+- The situation reward is +3 to +4 per episode in almost every lineup. With opponents, the pass reward is −1.8 to −5.9, about 0.75–2.4 interceptions per episode.
+- Field margin: no robot exceeded 0.25 m past a line in the smoke replays (max 0.246 m).
+- Replays now carry the learner turn trace.
+
 ## Findings: round5, own-approach situation and progress-net passes (2026-12-03)
 
 Run `2026-12-03_11-47-40_round5`: 10,000 iterations, at most 3v3, 1024 envs. The partners were round4 at 3k/15k/30k, round3 at 2k, round2 at 30k and round1b at 2k. The stage gates opened at 500, 1,200 and 1,700. Evaluation used 20 episodes per lineup, 30 s, with a full-speed chaser. Lineups are teammates,opponents.
