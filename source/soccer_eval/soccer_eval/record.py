@@ -77,7 +77,7 @@ class Replay:
         }
         self.append(world, {})
 
-    def append(self, world, rewards, events=None):
+    def append(self, world, rewards, events=None, diagnostics=None):
         i = self.index
         t = round(world.t[i].item(), 3)
         f = self.frames
@@ -99,6 +99,9 @@ class Replay:
             for name, hits in events.items():
                 if hits[i]:
                     f["events"].append({"t": t, "type": name})
+        for name, values in (diagnostics or {}).items():  # Reward diagnostics, logged on the steps they are nonzero.
+            if value := values[i].item():
+                f["events"].append({"t": t, "type": name, "value": rounded(value)})
 
     def finish(self, reason, metrics):
         return dict(self.data, end_reason=reason,

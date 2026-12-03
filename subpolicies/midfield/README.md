@@ -15,24 +15,22 @@ r = 10 × goal + 10 × conceded + 1 × progress + 1 × situation + 1 × pass
 | goal | 1 when we score |
 | conceded | −1 when the opponent scores |
 | progress | P(ball now) − P(ball before). P is minus the distance from the ball to the opponent goal centre. It telescopes: forward and back nets 0. |
-| situation | What our side changed in S = (ball to nearest active opponent) − (ball to nearest active own player, teammates included): S(ball used, opponents before, own players now) − S(ball before, opponents before, own players before). |
-| pass | The value of a learner kick, paid when the kick resolves |
+| situation | d(ball now, own players before) − d(ball now, own players now). d is the distance from the ball to the nearest active own player, teammates included. |
+| pass | Settles a learner kick once, on top of progress |
 
-Situation measures opponent distances from their previous positions. If an opponent owned the ball on either step, both terms use the previous ball position. A contested touch does not establish ownership. With a stationary ball, moving our nearest player closer earns reward, moving away costs reward, and turning in place earns 0. While the ball is loose or ours on both steps, dribbling at a constant distance contributes 0 to the own-player part. The opponent part measures how far our ball movement took it toward or away from the previous opponents. Distances are uncapped. If either own snapshot has no active player, the own-player part contributes 0. If the previous snapshot has no active opponent, the opponent part contributes 0.
+Situation measures both distances to the ball's current position, so only our players' movement counts. Approaching the ball earns reward, moving away costs reward, and keeping the same distance (turning, or dribbling with the ball) earns 0. Opponents do not enter. Distances are uncapped. If either snapshot has no active own player, the term is 0.
 
-At the kick, the reward records the target, P(origin), P(target) and the probability p (logged as `p_at_kick`). The kick is paid once, when it resolves, by its outcome. With gain = min(P(target), P(ball end)) − P(origin):
+Progress pays the ball's movement during a pass as it happens, so it is counted once. The pass term only adds what progress has not paid. With credited = P(ball now) − P(kick origin), the progress already paid for this kick:
 
-- arrived (near target, teammate owns, rest, goal): gain
-- intercepted or out: c_loss = −2
-- replaced by a new learner kick or timeout (outcome unknown): `p × gain + (1 − p) × c_loss`
+- kept (within 0.16 m of the target, teammate owns, ball rests below 0.04 m/s, goal, or the learner kicks again): 0
+- intercepted or out: c_loss − credited, so progress + pass = c_loss = −2. If progress paid +1, the pass term pays −3.
+- timeout mid-pass: `p × credited + (1 − p) × c_loss − credited`
 
-Over outcomes this pays the expected value `p × gain + (1 − p) × c_loss` when p is the true arrival chance; p itself is used only when the outcome is unknown. A weak kick aimed at goal earns only the progress the ball makes. The probability p is the chance that every active opponent misses the segment from the ball to the target. Each opponent's stop chance is a Gaussian in its distance to the segment, with width sigma0 + width_k × opp_max_speed × travel time (0.12 m, 1, 0.35 m/s). Travel time is the distance along the segment divided by the ball speed from consecutive positions, at least 0.10 m/s. Opponent velocity and facing are ignored.
+A kick that is intercepted, goes out or times out on its own step settles on that step. A kick that scores on its own step pays 0. A new learner kick closes the tracked kick at its origin, with 0. A match reset clears `memory`.
 
-The kick waits in `memory`. It resolves on the first later step when the ball is within 0.16 m of the target, a teammate or an opponent owns it, it rests (below 0.04 m/s), it goes out, a goal falls, the learner kicks again, or the match times out. If a new kick resolves an earlier pass, the earlier pass ends at the new kick’s origin. Any subsequent ball exit belongs to the new kick. A kick on a step that ends the match resolves on that step, since there is no later one: out pays c_loss, goal pays gain, timeout pays the expected value. A match reset clears memory.
+p is the lane-clearance chance saved when the robot strikes the ball (logged as `p_at_kick`), and only timeouts use it. It is the chance that every active opponent misses the segment from the ball to the target. Each opponent's stop chance is a Gaussian in its distance to the segment, with width sigma0 + width_k × opp_max_speed × travel time (0.12 m, 1, 0.35 m/s). Travel time is the distance along the segment divided by the ball speed from consecutive positions, at least 0.10 m/s. Opponent velocity and facing are ignored.
 
-Progress also pays the ball's real movement during a pass. On arrival, the pass term also credits that progress up to the target’s value. If the ball goes beyond the target, only the progress term credits the extra gain.
-
-Diagnostics, summed per episode: `kicks`, `passes_arrived` (near target, teammate, rest or goal), `passes_intercepted`, `passes_out` and `p_at_kick`. Replacement and timeout alone do not count as arrivals. Mean p per kick is `p_at_kick / kicks` when kicks is positive.
+Diagnostics, summed per episode: `kicks`, `passes_arrived` (kept, without re-kicks), `passes_intercepted`, `passes_out`, `intercepted_on_kick` (lost to an opponent on the kick step) and `p_at_kick`. Mean p per kick is `p_at_kick / kicks` when kicks is positive. Evaluation replays also record every nonzero diagnostic per step in the episode JSON under `frames.events`, with its value.
 
 ## Curriculum
 
