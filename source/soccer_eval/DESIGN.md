@@ -196,9 +196,8 @@ wks_logs/subpolicies/<policy>/<YYYY-mm-dd_HH-MM-SS>[_tag]/
     summary.json        # {scenario: {metric: {mean, std, n}}}
     summary.md          # same, as markdown tables (first thing to read)
     episodes/<scenario>/<k>.json   # replay frames, schema below
-    replay/<scenario>_ep<k>.rrd  # one rerun layer per episode: `rerun replay/duel_ep0.rrd`
-    replay/info.rrd     # layer with the pitch lines and the summary columns of the dataset table
-  eval/layout.rbl       # viewer layout of the run, the dataset's default blueprint
+    replay/<scenario>_ep<k>.rrd  # one rerun recording per episode: `rerun replay/duel_ep0.rrd`
+    replay/layout.rbl   # viewer layout, the dataset's default blueprint
 ```
 
 Episode JSON (`schema: "soccer_eval.episode/1"`, columnar, ego frame, rounded to 3 decimals):
@@ -238,14 +237,16 @@ uv run python -m soccer_eval report <eval dir>...    # markdown comparison table
 ## Viewer
 
 We do not build a custom UI. [rerun](https://rerun.io) (`rerun-sdk`) shows the replays. `view`
-runs a Rerun data server (`rerun server`): one dataset per training run, one segment per
-evaluation, one layer per episode (all layers of a segment share its recording id). Each
-episode has its own timeline, so opening a segment loads every episode and the timeline
-dropdown picks one. Data that differs between episodes is never static: static rows are
-shared by all layers of a segment, so they would overwrite each other. Per-episode
-constants (team colours, labels, heatmaps) are one row at the episode's start instead.
+runs a Rerun data server (`rerun server`): one dataset per evaluation, one segment per episode
+(segment id = recording id, unique across evaluations because the viewer's page API finds
+recordings by that id alone). `serve.py` serves Rerun's web page with a small script added:
+clicking a dataset in Sources puts `.../entry/<id>` into the page URL, and the script then opens
+every segment of it through the page's `add_receiver`, so the episodes are listed below the
+evaluation, and shows the first once all have loaded.
 The pitch is a 2D view (field lines, goals, robots with heading, ball + trail, owner) with
-toggleable overlays (kick target, ball and walk paths, team heatmaps); the Rewards document
-shows weighted step and cumulative values with text gauges, and the chart tabs show
-cumulative and per-step rewards for each term and the total.
+toggleable overlays (kick target, ball and walk paths, closest-robot map as a segmentation
+image). The Rewards tabs (Step, Cumulative) each hold a bar chart of the terms at the time
+cursor and the same values as lines. Rerun's tensor batch holds one tensor, so the bars are
+written as an Arrow column built directly (`_Tensors`); a one-value tensor is not 1-D to a bar
+chart, so each bar has zero-width partners, and the total's partners pin the value axis.
 Numbers for comparing checkpoints live in `summary.md` / `report`.
