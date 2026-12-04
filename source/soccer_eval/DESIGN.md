@@ -245,8 +245,8 @@ every segment of it through the page's `add_receiver`, so the episodes are liste
 evaluation, and shows the first once all have loaded.
 The pitch is a 2D view (field lines, goals, robots with heading, ball + trail, owner) with
 toggleable overlays (kick target, ball and walk paths, closest-robot map as a segmentation
-image). The Rewards tabs (Step, Cumulative) each hold a bar chart of the terms at the time
-cursor and the same values as lines. Rerun's tensor batch holds one tensor, so the bars are
-written as an Arrow column built directly (`_Tensors`); a one-value tensor is not 1-D to a bar
-chart, so each bar has zero-width partners, and the total's partners pin the value axis.
+image). The Rewards tabs (Step, Cumulative) each hold a 2D view drawn as a table, one row per
+term with name ×weight, signed value and gauge (step: needle on a log scale, cumulative: bar,
+scales shared by all rows), and the same values as lines below. Rerun cannot nest datasets in
+Sources, so dataset names `<policy> : <run> : <evaluation>` sort like folders.
 Numbers for comparing checkpoints live in `summary.md` / `report`.

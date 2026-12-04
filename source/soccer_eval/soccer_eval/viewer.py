@@ -17,7 +17,6 @@ from pathlib import Path
 from threading import Event, Thread
 
 import numpy as np
-import pyarrow as pa
 import rerun as rr
 import rerun.blueprint as rrb
 
@@ -25,24 +24,28 @@ from .record import read_episode
 from .serve import child, free_port, serve, tailscale_name
 
 # Bump when the recording layout changes: replays of an older format are rebuilt.
-FORMAT = "4"
+FORMAT = "5"
 REPLAY = "replay"
 LAYOUT = "layout.rbl"  # Blueprint of the evaluation, beside its episode files.
 TIMELINE = "time"
 RESCAN_S = 20
 
 TEAM_COLORS = {"own": [70, 150, 255], "opp": [255, 110, 90]}
-TOTAL = [128, 136, 142]
+# Mid tones: Rerun draws labels on theme-coloured chips, so text must read on light and dark alike.
+TEXT, MUTED, RULE = [118, 128, 136], [128, 136, 142], [128, 136, 142]
+POS, NEG = [40, 170, 110], [232, 92, 70]  # Reward sign, in the reward panel.
+# Reward panel layout in panel units; Rerun fits the view to the content.
+NAME_X, VALUE_X, GAUGE_X, HALF, ROW = 50, 140, 255, 75, 16
 KICK = [255, 150, 30]
 BALL = [255, 215, 72]
-# Bar and line per reward term (Tableau 10 without red/green); stable across episodes.
+# Chart line per reward term (Tableau 10 without red/green); stable across episodes.
 SERIES = [[78, 121, 167], [242, 142, 43], [176, 122, 161], [118, 183, 178], [237, 201, 72],
           [156, 117, 95], [255, 157, 167], [186, 176, 172]]
 # Pitch overlays, toggled with the eye icons under Pitch > overlays in the Blueprint panel: (name, shown at start).
 OVERLAYS = (("kick_target", True), ("ball_path", True), ("walk_path", False), ("control", False))
 CONTROL_CELL = 0.05  # Metres per pixel of the closest-robot map.
-# The two reward tabs: entity root, tab name and how a term's per-step values become the shown ones.
-REWARD_TABS = (("step", "Step", lambda v: v), ("cumulative", "Cumulative", np.cumsum))
+# The two reward tabs: entity root and tab name.
+REWARD_TABS = (("step", "Step"), ("cumulative", "Cumulative"))
 
 
 def _blueprint(field):
@@ -56,9 +59,12 @@ def _blueprint(field):
             settings.append(so_far)  # Everything from the episode start up to the time cursor.
         if settings:
             overrides[f"/overlays/{name}"] = settings
-    tabs = [rrb.Vertical(rrb.BarChartView(name=f"{name}: now", origin=f"/{root}"),
-                         rrb.TimeSeriesView(name=f"{name}: over time", origin=f"/lines/{root}"),
-                         name=name) for root, name, _ in REWARD_TABS]
+    # Each tab: the reward table of its kind (the shared names plus its own values and gauges), then its lines.
+    tabs = [rrb.Vertical(
+        rrb.Spatial2DView(name=f"{name} reward", origin="/rewards",
+                          contents=["+ /rewards/**"] + [f"- /rewards/{other}/**" for other, _ in REWARD_TABS if other != root]),
+        rrb.TimeSeriesView(name=f"{name} over time", origin=f"/lines/{root}"),
+        name=name, row_shares=[2, 3]) for root, name in REWARD_TABS]
     return rrb.Blueprint(
         rrb.Horizontal(
             rrb.Vertical(
@@ -119,28 +125,15 @@ def _shade(colour, k, n):
     return [int(min(255, c * factor)) for c in colour]
 
 
-_TENSOR = rr.components.TensorDataBatch(rr.datatypes.TensorData(array=np.zeros(2))).as_arrow_array().type
+def _signed(values):
+    """Green for positive, red for negative, grey for zero: one colour per value."""
+    return np.where(values[:, None] < 0, NEG, np.where(values[:, None] > 0, POS, MUTED)).astype(np.uint8)
 
 
-class _Tensors:
-    """Rows of a float matrix as a column of 1-D tensors (rerun's own tensor batch holds only one)."""
-
-    def __init__(self, rows):
-        rows = np.asarray(rows, dtype=np.float64)
-        n, k = rows.shape
-        union = _TENSOR.field("buffer").type
-        children = [pa.ListArray.from_arrays(pa.array(np.arange(0, n * k + 1, k, dtype=np.int32)), pa.array(rows.ravel()),
-                                             type=f.type) if f.name == "F64" else pa.array([], type=f.type) for f in union]
-        code = union.type_codes[[f.name for f in union].index("F64")]
-        buffer = pa.UnionArray.from_buffers(union, n, [None, pa.py_buffer(np.full(n, code, dtype=np.int8)),
-                                                       pa.py_buffer(np.arange(n, dtype=np.int32))], children=children)
-        shape = pa.ListArray.from_arrays(pa.array(np.arange(n + 1, dtype=np.int32)), pa.array(np.full(n, k, dtype=np.uint64)),
-                                         type=_TENSOR.field("shape").type)
-        self.array = pa.StructArray.from_arrays([shape, pa.nulls(n, _TENSOR.field("names").type), buffer],
-                                                fields=list(_TENSOR))
-
-    def as_arrow_array(self):
-        return self.array
+def _symlog(values, peak):
+    """Signed log scale in [-1, 1] spanning three decades below the peak, so tiny and huge steps both move."""
+    eps = (peak or 1) / 1000
+    return np.sign(values) * np.log1p(np.abs(values) / eps) / np.log1p((peak or 1) / eps)
 
 
 class _Episode:
@@ -243,35 +236,56 @@ class _Episode:
         self.send(path, rr.SegmentationImage.columns(buffer=[o.tobytes() for o in owner],
                                                      format=[image_format] * len(owner)))
 
+    def strips(self, path, start, end, radius, values):
+        """One line per frame from start to end, coloured by the sign of values."""
+        self.rec.log(path, rr.LineStrips2D.from_fields(radii=radius, draw_order=2), static=True)
+        self.send(path, rr.LineStrips2D.columns(strips=np.stack((start, end), axis=1), colors=_signed(values)))
+
     def rewards(self, weights):
-        """Per reward tab: a bar per term at the time cursor and the same values as lines over time,
-        each term in the same colour. Bars go by absolute episode total, largest first; total last."""
-        terms = sorted(self.frames["reward"])  # Sorted by name: colours stable across episodes.
+        """The reward panel: per term a row with its name ×weight, its value and a gauge, largest episode
+        total first, TOTAL last. The Step tab's gauge is a needle on a log scale, the Cumulative tab's a bar;
+        both scales are shared by all rows. The same values are lines over time below."""
+        terms = sorted(self.frames["reward"])  # Sorted by name: line colours stable across episodes.
         values = {name: np.asarray(self.frames["reward"][name], dtype=float) for name in terms}
         total = np.sum(list(values.values()), axis=0) if terms else np.zeros(len(self.t))
         order = sorted(terms, key=lambda name: -abs(values[name].sum()))
-        rows = [(f"{name} ×{weights[name]:g}", values[name], SERIES[terms.index(name) % len(SERIES)]) for name in order]
-        rows.append(("total", total, TOTAL))
-        for root, _, shown in REWARD_TABS:
-            series = [shown(step) for _, step, _ in rows]
-            top = max(float(np.abs(series).max()), 0.01) * 1.05
-            for rank, ((label, _, colour), value) in enumerate(zip(rows, series, strict=True)):
-                name = label.split()[0]  # The bar legend shows entity paths: term name only.
-                # A one-value tensor is not 1-D to a bar chart, so each bar has zero-width partners. The total's
-                # partners reach the episode's extremes and leave room on the right for the legend.
-                last = rank == len(rows) - 1
-                extra = [(top, len(rows) + 2.5), (-top, -0.6)] if last else [(0.0, rank)]
-                self.send(f"{root}/{name}", [
-                    rr.ComponentColumn(rr.BarChart.descriptor_abscissa(), _Tensors([[rank, *(x for _, x in extra)]])),
-                    rr.ComponentColumn(rr.BarChart.descriptor_widths(), rr.components.LengthBatch([0.7] + [0.0] * len(extra)),
-                                       lengths=[1 + len(extra)]),
-                    rr.ComponentColumn(rr.BarChart.descriptor_color(), rr.components.ColorBatch([colour]))],
-                    at=self.t[:1])
-                bars = np.column_stack([value, *(np.full_like(value, v) for v, _ in extra)])
-                self.send(f"{root}/{name}", [rr.ComponentColumn(rr.BarChart.descriptor_values(), _Tensors(bars))])
-                self.rec.log(f"lines/{root}/{name}", rr.SeriesLines(colors=colour, names=label,
-                                                                    widths=2.5 if last else 1.5), static=True)
-                self.send(f"lines/{root}/{name}", rr.Scalars.columns(scalars=value))
+        rows = [(f"{name} ×{weights[name]:g}", f"terms/{rr.escape_entity_path_part(name)}", values[name], np.cumsum(values[name]),
+                 SERIES[terms.index(name) % len(SERIES)]) for name in order]
+        rows.append(("TOTAL", "total", total, np.cumsum(total), TEXT))
+        step_peak = max(float(np.abs(row[2]).max()) for row in rows)
+        cum_peak = max(float(np.abs(row[3]).max()) for row in rows) or 1
+
+        rec, n = self.rec, len(self.t)
+        ys = ROW * np.arange(1, len(rows) + 1) + ROW // 2 * (np.arange(len(rows)) == len(rows) - 1)
+        mid = ys + 8  # Labels hang below their anchor; gauges align with the label middle.
+        rule = ys[-1] - 4  # Between the last term and TOTAL.
+        # Invisible corners pin the fitted bounds around the labels.
+        rec.log("rewards/frame", rr.LineStrips2D([[[0, -4], [GAUGE_X + HALF + 8, ys[-1] + 18]]], radii=0), static=True)
+        rec.log("rewards/names", rr.Points2D(
+            [[NAME_X, 0]] + [[NAME_X, y] for y in ys], radii=0, colors=[MUTED] + [TEXT] * len(rows),
+            labels=["term ×weight"] + [row[0] for row in rows], show_labels=True,
+        ), static=True)
+        rec.log("rewards/rule", rr.LineStrips2D([[[4, rule], [GAUGE_X + HALF + 4, rule]]], colors=RULE, radii=0.6), static=True)
+        axis = [[[GAUGE_X - HALF, y], [GAUGE_X + HALF, y]] for y in mid] + [[[GAUGE_X, y - 6], [GAUGE_X, y + 6]] for y in mid]
+        for tab, title, scale in (("step", "step", "−   log   +"), ("cumulative", "cumulative", "−  linear  +")):
+            rec.log(f"rewards/{tab}/head", rr.Points2D(
+                [[VALUE_X, 0], [GAUGE_X, 0]], radii=0, colors=MUTED, labels=[title, scale], show_labels=True,
+            ), static=True)
+            rec.log(f"rewards/{tab}/axis", rr.LineStrips2D(axis, colors=RULE, radii=0.8, draw_order=0), static=True)
+        for (label, path, step, running, colour), y, m in zip(rows, ys, mid, strict=True):
+            for tab, shown in (("step", step), ("cumulative", running)):
+                rec.log(f"rewards/{tab}/{path}/value", rr.Points2D([[VALUE_X, y]], radii=0, show_labels=True), static=True)
+                self.send(f"rewards/{tab}/{path}/value", rr.Points2D.columns(
+                    labels=[f"{v:+.3f}" if v else "0.000" for v in shown], colors=_signed(shown)))
+                rec.log(f"lines/{tab}/{path}", rr.SeriesLines(colors=colour, names=label, widths=2.5 if path == "total" else 1.5),
+                        static=True)
+                self.send(f"lines/{tab}/{path}", rr.Scalars.columns(scalars=shown))
+            centre = np.tile([GAUGE_X, m], (n, 1))
+            swing = np.column_stack((GAUGE_X + HALF * _symlog(step, step_peak), np.full(n, m)))
+            self.strips(f"rewards/step/{path}/arm", centre, swing, 1.0, step)
+            self.strips(f"rewards/step/{path}/needle", swing - [0, 6], swing + [0, 6], 2.0, step)
+            bar = np.column_stack((GAUGE_X + HALF * running / cum_peak, np.full(n, m)))
+            self.strips(f"rewards/cumulative/{path}/bar", centre, bar, 4, running)
 
     def turn(self):
         """Requested and applied turn rate, kick-controller steps on the applied line,
@@ -305,10 +319,11 @@ def _name(text):
 
 
 def dataset_name(eval_dir: Path) -> str:
-    """`<policy> <run> : <evaluation>` for <policy>/<run>/eval/<evaluation>, else `<parent> : <evaluation>`."""
+    """`<policy> : <run> : <evaluation>` for <policy>/<run>/eval/<evaluation>, else `<parent> : <evaluation>`.
+    Sources lists datasets sorted by name and cannot nest them, so these names group like folders."""
     eval_dir = Path(eval_dir)
     parent = eval_dir.parent
-    run = f"{parent.parent.parent.name} {parent.parent.name}" if parent.name == "eval" else parent.name
+    run = f"{parent.parent.parent.name} : {parent.parent.name}" if parent.name == "eval" else parent.name
     return _name(f"{run} : {eval_dir.name}")
 
 
@@ -318,8 +333,9 @@ def episode_name(source: Path) -> str:
 
 
 def segment_id(source: Path) -> str:
-    """Unique among all evaluations, since the viewer finds recordings by this id alone."""
-    return _name(f"{episode_name(source)} {source.parents[2].name}")
+    """Unique among all evaluations (runs may reuse evaluation names), since the viewer finds
+    recordings by this id alone."""
+    return _name(f"{episode_name(source)} : {dataset_name(source.parents[2])}")
 
 
 def write_episode_recording(ep, path, segment, name):

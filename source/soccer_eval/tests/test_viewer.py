@@ -11,7 +11,6 @@ from soccer_eval.viewer import (
     Catalog,
     _closest,
     _control_grid,
-    _Tensors,
     dataset_name,
     find_evals,
     prepare,
@@ -58,7 +57,8 @@ def test_episode_recordings(tmp_path):
     assert recording.recording_id() == segment_id(source)
     assert [c.name for c in recording.schema().index_columns()] == ["time"]
     paths = set(recording.schema().entity_paths())
-    assert {"/pitch/field", "/step/goal", "/step/total", "/cumulative/cost", "/lines/step/goal",
+    assert {"/pitch/field", "/rewards/names", "/rewards/step/terms/goal/needle", "/rewards/cumulative/total/bar",
+            "/rewards/step/total/value", "/lines/step/terms/goal",
             "/lines/cumulative/total", "/overlays/kick_target", "/overlays/ball_path", "/overlays/walk_path",
             "/overlays/control"} <= paths
 
@@ -66,21 +66,17 @@ def test_episode_recordings(tmp_path):
         batches = (c.to_record_batch() for c in recording.chunks() if c.entity_path == path)
         return [row for batch in batches if name in batch.schema.names for row in batch.column(name).to_pylist()]
 
-    # Bars: goal (episode total 10) before cost (-2), total last; each bar has zero-width partners.
-    assert column("/step/goal", "BarChart:abscissa")[0][0]["buffer"] == [0, 0]
-    assert column("/step/cost", "BarChart:abscissa")[0][0]["buffer"] == [1, 1]
-    assert [r[0]["buffer"][0] for r in column("/step/cost", "BarChart:values")] == [-3, 1]
-    assert [r[0]["buffer"][0] for r in column("/cumulative/cost", "BarChart:values")] == [-3, -2]
-    # The total's partners pin the value axis to the episode's largest absolute value.
-    assert column("/cumulative/total", "BarChart:values")[-1][0]["buffer"] == pytest.approx([8, 10.5, -10.5])
+    # Rows: goal (episode total 10) before cost (-2), TOTAL last.
+    assert column("/rewards/names", "Points2D:labels")[0] == ["term ×weight", "goal ×10", "cost ×-2", "TOTAL"]
+    assert column("/rewards/step/terms/cost/value", "Points2D:labels") == [["-3.000"], ["+1.000"]]
+    assert column("/rewards/cumulative/total/value", "Points2D:labels") == [["-3.000"], ["+8.000"]]
+    assert column("/lines/cumulative/terms/cost", "Scalars:scalars") == [[-3], [-2]]
+    # The cumulative bars share one scale: goal's 10 fills the right half, so TOTAL's final 8 fills 0.8 of it.
+    strips = column("/rewards/cumulative/total/bar", "LineStrips2D:strips")
+    assert strips[-1][0][1][0] == pytest.approx(strips[-1][0][0][0] + 60)
     assert np.allclose(column("/pitch/robots", "Points2D:positions"), [[[0, 0], [1, 0]], [[0.1, 0], [1, 0]]])
     assert np.allclose(column("/overlays/kick_target/mark", "Points2D:positions"), [[[2.7, 0.2]]])
     assert len(column("/overlays/control", "SegmentationImage:buffer")) == 2
-
-
-def test_tensor_column_rows():
-    rows = _Tensors([[1.0, 0.0], [2.0, 5.0]]).as_arrow_array().to_pylist()
-    assert [(r["shape"], r["buffer"]) for r in rows] == [([2], [1, 0]), ([2], [2, 5])]
 
 
 def test_closest_robot_per_cell():
@@ -114,9 +110,9 @@ def test_find_and_name_evaluations(tmp_path):
     (tmp_path / "midfield" / "empty" / "eval" / "x" / "episodes").mkdir(parents=True)
     assert find_evals([tmp_path]) == sorted([first.resolve(), second.resolve()])
     assert find_evals([first]) == [first.resolve()]
-    assert dataset_name(first) == "midfield 2026-12-03_round6 : model_0010000_seed7_n20"
-    assert dataset_name(second) == "defense run_1_ : model_5"
-    assert segment_id(sources[0]) == "duel ep00 model_0010000_seed7_n20"
+    assert dataset_name(first) == "midfield : 2026-12-03_round6 : model_0010000_seed7_n20"
+    assert dataset_name(second) == "defense : run_1_ : model_5"
+    assert segment_id(sources[0]) == "duel ep00 : midfield : 2026-12-03_round6 : model_0010000_seed7_n20"
 
 
 def test_catalog_registers_new_evaluations(tmp_path):
@@ -127,13 +123,13 @@ def test_catalog_registers_new_evaluations(tmp_path):
     with child([sys.executable, "-m", "rerun", "server", "--port", str(port)], env={**os.environ, "RUST_LOG": "warn"}):
         catalog = Catalog(f"rerun+http://127.0.0.1:{port}", [tmp_path])
         catalog.sync()
-        dataset = catalog.client.get_dataset("midfield a : m1")
-        assert sorted(dataset.segment_ids()) == ["duel ep00 m1", "duel ep01 m1"]
-        assert catalog.segments[str(dataset.id).lower()] == ["duel ep00 m1", "duel ep01 m1"]
+        dataset = catalog.client.get_dataset("midfield : a : m1")
+        assert sorted(dataset.segment_ids()) == ["duel ep00 : midfield : a : m1", "duel ep01 : midfield : a : m1"]
+        assert catalog.segments[str(dataset.id).lower()] == ["duel ep00 : midfield : a : m1", "duel ep01 : midfield : a : m1"]
         assert dataset.default_blueprint()
         # A new evaluation gets its own dataset; a new episode joins its evaluation's.
         write_episode(tmp_path / "midfield" / "a" / "eval" / "m2", episode("solo"))
         write_episode(first, episode("solo"))
         catalog.sync()
-        assert sorted(dataset.segment_ids()) == ["duel ep00 m1", "duel ep01 m1", "solo ep00 m1"]
-        assert catalog.client.get_dataset("midfield a : m2").segment_ids() == ["solo ep00 m2"]
+        assert sorted(dataset.segment_ids()) == ["duel ep00 : midfield : a : m1", "duel ep01 : midfield : a : m1", "solo ep00 : midfield : a : m1"]
+        assert catalog.client.get_dataset("midfield : a : m2").segment_ids() == ["solo ep00 : midfield : a : m2"]
